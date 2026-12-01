@@ -1,0 +1,42 @@
+import { Catch, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
+import type { Response } from 'express';
+import { Prisma } from '../../generated/prisma/client.js';
+
+@Catch()
+export class ApiExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(ApiExceptionFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost) {
+    const response = host.switchToHttp().getResponse<Response>();
+    let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
+    let code = 'INTERNAL_SERVER_ERROR';
+    let message: string | string[] = '요청 처리 중 오류가 발생했습니다.';
+
+    if (exception instanceof HttpException) {
+      statusCode = exception.getStatus();
+      code = HttpStatus[statusCode] ?? 'HTTP_ERROR';
+      const body = exception.getResponse();
+      if (typeof body === 'string') message = body;
+      else {
+        const details = body as { code?: string; message?: string | string[] };
+        code = details.code ?? code;
+        message = details.message ?? message;
+      }
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError &&
+      ['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2037'].includes(exception.code)) {
+      statusCode = HttpStatus.SERVICE_UNAVAILABLE;
+      code = 'DATABASE_UNAVAILABLE';
+      message = 'DB에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+    } else if (exception instanceof Prisma.PrismaClientInitializationError) {
+      statusCode = HttpStatus.SERVICE_UNAVAILABLE;
+      code = 'DATABASE_UNAVAILABLE';
+      message = 'DB에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+    }
+
+    if (statusCode >= 500) {
+      this.logger.error(`Request failed: ${code}`);
+    }
+    response.status(statusCode).json({ statusCode, code, message });
+  }
+}
