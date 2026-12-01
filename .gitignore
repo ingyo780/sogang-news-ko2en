@@ -1,0 +1,11 @@
+# 실제 환경변수
+.env
+.env.*
+!.env.example
+
+# 의존성 및 빌드 결과
+node_modules/
+dist/
+coverage/
+backend/src/generated/prisma/
+*.tsbuildinfo
