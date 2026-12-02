@@ -68,6 +68,8 @@ services:
 
     volumes:
       - wordpress_data:/var/www/html
+      - ./wordpress/theme:/var/www/html/wp-content/themes/sogang-newsroom:ro
+      - ./wordpress/scripts:/opt/sogang:ro
 
 volumes:
   postgres_data:
