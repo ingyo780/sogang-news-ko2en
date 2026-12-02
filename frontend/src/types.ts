@@ -14,7 +14,8 @@ export type ArticleStatus =
 // 이미지 파일·캡션
 export interface ArticleImage {
   id: string;
-  url: string;                 // 우리 서버에 저장한 이미지 주소
+  sourceurl: string;           // 원본 이미지 주소(서강대 사이트-원본기사가 삭제되거나 변경 시 에러 but 저장 공간 불필요)
+  url : string;                // 우리 서버에 저장한 이미지 주소(후에 시험용홈페에 들어가기 용이)
   captionKo: string | null;    // 여러 줄이면 \n으로 구분
   captionEn: string | null;
   href: string | null;         // 클릭 시 이동할 주소
@@ -57,4 +58,5 @@ export type ArticleSummary = Omit<
 > & {
   titleKo: string;             // title 블록에서 추출
   titleEn: string | null;
+  thumbnailUrl: string | null; // 썸네일, 메인화면을 위함
 };

@@ -31,6 +31,7 @@ export const mockArticles: Article[] = [
     images: [
       {
         id: "article-1-image-1",
+        sourceurl : "https://example.com/news/1/image-1.jpg",
         url: "/favicon.svg",
         captionKo: "특강 포스터",
         captionEn: "Lecture poster",
@@ -91,6 +92,7 @@ export const mockArticles: Article[] = [
     images: [
       {
         id: "article-3-image-1",
+        sourceurl : "https://example.com/news/1/image-1.jpg",
         url: "/favicon.svg",
         captionKo: "봉사 현장",
         captionEn: "At the volunteer site",
@@ -98,6 +100,7 @@ export const mockArticles: Article[] = [
       },
       {
         id: "article-3-image-2",
+        sourceurl: "https://example.com/news/1/image-1.jpg",
         url: "/favicon.svg",
         captionKo: null,
         captionEn: null,
