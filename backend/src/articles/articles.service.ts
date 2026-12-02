@@ -5,6 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateArticleDto } from './dto/create-article.dto.js';
@@ -40,7 +41,10 @@ const articleSelect = {
 
 type ArticleRecord = Prisma.ArticleGetPayload<{ select: typeof articleSelect }>;
 
-function toArticle(record: ArticleRecord): ArticleResponse {
+function toArticle(
+  record: ArticleRecord,
+  publicBaseUrl: string,
+): ArticleResponse {
   if (!isContentBlocks(record.contentBlocks)) {
     throw new InternalServerErrorException({
       code: 'ARTICLE_CONTENT_INVALID',
@@ -51,7 +55,12 @@ function toArticle(record: ArticleRecord): ArticleResponse {
     id: record.id,
     sourceUrl: record.sourceUrl,
     contentBlocks: record.contentBlocks,
-    images: record.images,
+    images: record.images.map((image) => ({
+      ...image,
+      url: image.url.startsWith('/')
+        ? new URL(image.url, publicBaseUrl).toString()
+        : image.url,
+    })),
     authorName: record.authorName,
     publishedAt: record.publishedAt?.toISOString() ?? null,
     createdAt: record.createdAt.toISOString(),
@@ -61,8 +70,11 @@ function toArticle(record: ArticleRecord): ArticleResponse {
   };
 }
 
-function toSummary(record: ArticleRecord): ArticleSummaryResponse {
-  const article = toArticle(record);
+function toSummary(
+  record: ArticleRecord,
+  publicBaseUrl: string,
+): ArticleSummaryResponse {
+  const article = toArticle(record, publicBaseUrl);
   const titles = article.contentBlocks.filter(
     (block): block is Exclude<typeof block, { type: 'image' }> =>
       block.type === 'title',
@@ -93,9 +105,19 @@ function toSummary(record: ArticleRecord): ArticleSummaryResponse {
 
 @Injectable()
 export class ArticlesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly publicBaseUrl: string;
 
-  async create(input: CreateArticleDto): Promise<ArticleResponse> {
+  constructor(
+    private readonly prisma: PrismaService,
+    config: ConfigService,
+  ) {
+    this.publicBaseUrl = config.getOrThrow<string>('PUBLIC_BASE_URL');
+  }
+
+  async create(
+    input: CreateArticleDto,
+    articleId?: string,
+  ): Promise<ArticleResponse> {
     const imageIds = new Set(input.images.map((image) => image.id));
     const referencedImages = new Set(
       input.contentBlocks.flatMap((block) =>
@@ -118,6 +140,7 @@ export class ArticlesService {
     try {
       const record = await this.prisma.article.create({
         data: {
+          id: articleId,
           sourceUrl: url.toString(),
           contentBlocks: input.contentBlocks,
           authorName: input.authorName,
@@ -137,7 +160,7 @@ export class ArticlesService {
         },
         select: articleSelect,
       });
-      return toArticle(record);
+      return toArticle(record, this.publicBaseUrl);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -152,6 +175,14 @@ export class ArticlesService {
     }
   }
 
+  async findBySourceUrl(sourceUrl: string): Promise<ArticleResponse | null> {
+    const article = await this.prisma.article.findUnique({
+      where: { sourceUrl },
+      select: articleSelect,
+    });
+    return article ? toArticle(article, this.publicBaseUrl) : null;
+  }
+
   async findAll(query: ListArticlesDto) {
     const rows = await this.prisma.article.findMany({
       where: query.after ? { id: { gt: query.after } } : undefined,
@@ -160,7 +191,9 @@ export class ArticlesService {
       select: articleSelect,
     });
     const hasMore = rows.length > query.limit;
-    const items = rows.slice(0, query.limit).map(toSummary);
+    const items = rows
+      .slice(0, query.limit)
+      .map((row) => toSummary(row, this.publicBaseUrl));
     return { items, nextCursor: hasMore ? items.at(-1)!.id : null };
   }
 
@@ -175,6 +208,6 @@ export class ArticlesService {
         message: '기사를 찾을 수 없습니다.',
       });
     }
-    return toArticle(article);
+    return toArticle(article, this.publicBaseUrl);
   }
 }

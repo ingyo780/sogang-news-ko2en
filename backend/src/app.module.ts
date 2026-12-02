@@ -9,6 +9,7 @@ import { validateEnvironment } from './config/env.validation.js';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter.js';
 import { ArticlesModule } from './articles/articles.module.js';
 import { HealthModule } from './health/health.module.js';
+import { CollectionModule } from './collection/collection.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -28,13 +29,22 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       useFactory: (config: ConfigService) => {
         const appKey = config.get<string>('OBSERVE_APP_KEY') ?? '';
         const appSecret = config.get<string>('OBSERVE_APP_SECRET') ?? '';
-        return { enabled: Boolean(appKey && appSecret), appKey, appSecret, serviceId: 'backend' };
+        return {
+          enabled: Boolean(appKey && appSecret),
+          appKey,
+          appSecret,
+          serviceId: 'backend',
+        };
       },
     }),
     ArticlesModule,
     HealthModule,
+    CollectionModule,
   ],
   controllers: [AppController],
-  providers: [AppService, { provide: APP_FILTER, useClass: ApiExceptionFilter }],
+  providers: [
+    AppService,
+    { provide: APP_FILTER, useClass: ApiExceptionFilter },
+  ],
 })
 export class AppModule {}
