@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from "react";
+import type { ArticleSummary } from "../types";
+
+interface Props {
+  articles: ArticleSummary[];
+  selectedUrls: string[];
+  highlightedId: string | null;
+  onToggle: (url: string) => void;
+}
+
+function registeredDate(value: string | null) {
+  if (!value) return "등록일 정보 없음";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "등록일 정보 없음"
+    : new Intl.DateTimeFormat("ko-KR", {
+        timeZone: "Asia/Seoul",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(date);
+}
+
+function Thumbnail({ url }: { url: string | null }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return url && failedUrl !== url ? (
+    <img
+      className="thumbnail"
+      src={url}
+      alt=""
+      onError={() => setFailedUrl(url)}
+    />
+  ) : (
+    <span className="thumbnail thumbnail-placeholder">이미지 없음</span>
+  );
+}
+
+export default function ArticleList({
+  articles,
+  selectedUrls,
+  highlightedId,
+  onToggle,
+}: Props) {
+  const highlightedRow = useRef<HTMLLIElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!highlightedRow.current || !list.current) return;
+    const rowBounds = highlightedRow.current.getBoundingClientRect();
+    const listBounds = list.current.getBoundingClientRect();
+    if (rowBounds.top < listBounds.top) {
+      list.current.scrollTop += rowBounds.top - listBounds.top;
+    } else if (rowBounds.bottom > listBounds.bottom) {
+      list.current.scrollTop += rowBounds.bottom - listBounds.bottom;
+    }
+  }, [highlightedId]);
+
+  return (
+    <>
+      <h3>
+        수집 결과{" "}
+        <span className="hint">
+          {articles.length}건 · 선택{" "}
+          {
+            articles.filter((article) =>
+              selectedUrls.includes(article.sourceUrl),
+            ).length
+          }
+          건
+        </span>
+      </h3>
+      <div ref={list} className="article-list" aria-label="수집한 기사 목록">
+        {!articles.length && (
+          <p className="empty-state">
+            URL 또는 기간으로 기사를 가져오세요.
+            <br />
+            <span className="hint">현재는 URL 수집만 지원합니다.</span>
+          </p>
+        )}
+        <ul>
+          {articles.map((article) => (
+            <li
+              key={article.id}
+              ref={article.id === highlightedId ? highlightedRow : undefined}
+              className={`article-row${selectedUrls.includes(article.sourceUrl) ? " selected" : ""}${article.id === highlightedId ? " highlighted" : ""}`}
+            >
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selectedUrls.includes(article.sourceUrl)}
+                  onChange={() => onToggle(article.sourceUrl)}
+                  aria-label={`${article.titleKo} 선택`}
+                />
+                <Thumbnail url={article.thumbnailUrl} />
+                <span className="article-info">
+                  <span className="article-title" title={article.titleKo}>
+                    {article.titleKo}
+                  </span>
+                  <span className="hint">
+                    원문 등록일: {registeredDate(article.publishedAt)}
+                  </span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}

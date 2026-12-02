@@ -1,75 +1,40 @@
-# React + TypeScript + Vite
+# 기사 수집 프론트엔드
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + TypeScript + Vite로 구현한 기사 수집·선택 화면입니다.
 
-Currently, two official plugins are available:
+## 실행
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+cd frontend
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+기본 주소는 http://localhost:5173 입니다. 실제 수집은 데이터베이스를 설정한 백엔드가 실행되어 있어야 합니다. 백엔드 설정은 `../backend/.env.example`을 참고하고, 별도 터미널에서 다음을 실행합니다.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+```powershell
+cd backend
+npm run start:dev
+```
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Vite는 `/api`와 `/uploads` 요청을 `http://127.0.0.1:3000`으로 전달합니다. 백엔드 포트를 변경했다면 `vite.config.ts`의 프록시 대상도 변경하세요. 배포 환경에서는 같은 경로를 백엔드로 전달하는 리버스 프록시가 필요합니다.
 
+## 구현 범위
+
+- 개별 기사 URL로 `POST /api/articles/collect` 호출, 로딩·실패 안내
+- 이번 화면에서 수집한 기사 누적, 중복 방지, 썸네일·원문 등록일 표시
+- 다중 선택·해제, 전체 선택·해제, 오른쪽 번역 대상 목록과 동기화
+- 수집을 완료한 기사만 번역 대상에 추가, 오른쪽에서 제거하면 왼쪽 선택도 해제
+- 기간 모드·날짜 입력은 UI만 제공하며 수집 버튼은 비활성
+- API 키·모델·번역·번역 이력은 연결 예정인 비활성 UI
+
+지원 URL은 `https://www.sogang.ac.kr/ko/detail/기사번호` 형식입니다. URL은 왼쪽 수집 영역에 입력하고, 수집을 완료한 기사를 선택하면 오른쪽 번역 대상에 표시됩니다. 새로 수집한 기사는 자동 선택하지 않습니다. 전체 해제하면 오른쪽 번역 대상도 모두 비워집니다.
+
+수집한 기사는 백엔드에 저장되지만, 화면 목록과 선택 상태는 새로고침하면 초기화됩니다. 기존 저장 기사 전체를 조회하는 화면은 이번 범위에 포함하지 않습니다. 원문 등록일은 한국 시간으로 표시합니다.
+
+## 검증
+
+```powershell
+npm run build
+npm run lint
 ```
