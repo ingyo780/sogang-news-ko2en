@@ -9,3 +9,5 @@ dist/
 coverage/
 backend/src/generated/prisma/
 *.tsbuildinfo
+backend/storage/
+backend/work/

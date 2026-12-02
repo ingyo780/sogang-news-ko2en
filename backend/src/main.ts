@@ -1,22 +1,37 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule, ObserveInstrument } from './app.module.js';
+import { storagePaths } from './collection/storage.paths.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     instrument: ObserveInstrument,
   });
   const config = app.get(ConfigService);
   app.setGlobalPrefix('api');
+  app.useStaticAssets(storagePaths(config).images, {
+    prefix: '/uploads/',
+    index: false,
+    dotfiles: 'deny',
+    setHeaders: (response) => {
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+    },
+  });
   app.enableCors({ origin: config.getOrThrow<string>('FRONTEND_ORIGIN') });
-  app.useGlobalPipes(new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-    forbidUnknownValues: true,
-  }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      forbidUnknownValues: true,
+    }),
+  );
   app.enableShutdownHooks();
-  await app.listen(config.getOrThrow<number>('PORT'), config.getOrThrow<string>('HOST'));
+  await app.listen(
+    config.getOrThrow<number>('PORT'),
+    config.getOrThrow<string>('HOST'),
+  );
 }
 await bootstrap();

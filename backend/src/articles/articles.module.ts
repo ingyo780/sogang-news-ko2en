@@ -7,5 +7,6 @@ import { ArticlesService } from './articles.service.js';
   imports: [PrismaModule],
   controllers: [ArticlesController],
   providers: [ArticlesService],
+  exports: [ArticlesService],
 })
 export class ArticlesModule {}
