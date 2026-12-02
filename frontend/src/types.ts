@@ -1,4 +1,4 @@
-// 기사 상태값 (기획안의 상태값과 글자 그대로)
+// 기사 처리 상태
 export type ArticleStatus =
   | "COLLECTED"
   | "TRANSLATING"
@@ -11,35 +11,52 @@ export type ArticleStatus =
   | "PUBLISHED"
   | "UPLOAD_FAILED"
   | "UPLOAD_UNKNOWN";
-
-
-// 기사 안의 사진 한 장
+// 이미지 파일·캡션
 export interface ArticleImage {
-  url: string;               // 사진 주소
-  captionKo: string | null;  // 국문 캡션 (없으면 null)
-  captionEn: string | null;  // 영문 캡션 (번역 전이면 null)
+  id: string;
+  sourceurl: string;           // 원본 이미지 주소(서강대 사이트-원본기사가 삭제되거나 변경 시 에러 but 저장 공간 불필요)
+  url : string;                // 우리 서버에 저장한 이미지 주소(후에 시험용홈페에 들어가기 용이)
+  captionKo: string | null;    // 여러 줄이면 \n으로 구분
+  captionEn: string | null;
+  href: string | null;         // 클릭 시 이동할 주소
 }
 
-// 기사 한 개의 모양
+// 배열 순서가 실제 게시 순서
+export type ArticleContentBlock =
+  | {
+      id: string;
+      type: "title" | "subtitle" | "paragraph";
+      textKo: string;           // 줄바꿈은 \n으로 표현
+      textEn: string | null;
+    }
+  | {
+      type: "image";
+      imageId: string;          // images의 id와 연결
+    };
+
+// 기사 상세: 추출·번역·검수·게시할 콘텐츠는 블록으로 관리
 export interface Article {
-  // ── 백엔드에 이미 있는 칸 ──
   id: string;                  // UUID 문자열
-  sourceUrl: string;           // 원본 기사 주소
-  titleKo: string;             // 국문 제목
-  bodyKo: string;              // 국문 본문
-  publishedAt: string | null;  // 원본 게시일 (기간 필터용)
-  createdAt: string;           // 우리 DB에 들어온 날
-  updatedAt: string;           // 마지막 수정일
+  sourceUrl: string;
 
-  // ── 아직 백엔드에 없는 칸 (번역·게시 기능 만들 때 추가 예정) ──
-  subtitleKo: string | null;   // 국문 부제목 (없으면 null)
-  subtitleEn: string | null;   // 영문 부제목 (번역 전이면 null)
-  images: ArticleImage[];      // 사진들 (순서대로, 없으면 빈 배열 [])
-  titleEn: string | null;      // 영문 제목 (번역 전이면 null)
-  bodyEn: string | null;       // 영문 본문 (번역 전이면 null)
+  contentBlocks: ArticleContentBlock[];
+  images: ArticleImage[];
+
+  authorName: string | null;   // 원문 작성자 또는 게시 부서
+  publishedAt: string | null;  // 원문 등록 일시
+  createdAt: string;
+  updatedAt: string;
+
   status: ArticleStatus;
-  publishedUrl: string | null; // 홈페이지 게시물 주소 (게시 전이면 null)
+  publishedUrl: string | null;
 }
 
-// 목록에서 쓰는 모양: 본문(bodyKo)만 뺀 기사
-export type ArticleSummary = Omit<Article, "bodyKo">;
+// 기사 목록: 콘텐츠·이미지 대신 제목만 제공
+export type ArticleSummary = Omit<
+  Article,
+  "contentBlocks" | "images"
+> & {
+  titleKo: string;             // title 블록에서 추출
+  titleEn: string | null;
+  thumbnailUrl: string | null; // 썸네일, 메인화면을 위함
+};
