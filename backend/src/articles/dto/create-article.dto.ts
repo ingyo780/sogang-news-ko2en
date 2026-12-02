@@ -1,31 +1,57 @@
-import { Transform } from 'class-transformer';
-import { IsDateString, IsString, IsUrl, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsDateString,
+  IsString,
+  IsUrl,
+  Matches,
+  MaxLength,
+  Validate,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import type { ArticleContentBlock } from '../article.types.js';
+import { ContentBlocksValidator } from '../validation/content-blocks.validator.js';
+import { CreateArticleImageDto } from './create-article-image.dto.js';
 
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class CreateArticleDto {
   @Transform(trimString)
-  @IsUrl({ protocols: ['https', 'http'], require_protocol: true, disallow_auth: true })
+  @IsUrl({
+    protocols: ['https', 'http'],
+    require_protocol: true,
+    disallow_auth: true,
+  })
   @MaxLength(2048)
   sourceUrl!: string;
 
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(1000)
+  @Validate(ContentBlocksValidator)
+  contentBlocks!: ArticleContentBlock[];
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => CreateArticleImageDto)
+  images: CreateArticleImageDto[] = [];
+
+  @ValidateIf((_, value: unknown) => value !== null)
   @Transform(trimString)
   @IsString()
-  @Matches(/\S/u, { message: 'titleKo must not be blank' })
-  @MaxLength(500)
-  titleKo!: string;
+  @Matches(/\S/u, { message: 'authorName must not be blank' })
+  @MaxLength(200)
+  authorName: string | null = null;
 
-  @Transform(trimString)
-  @IsString()
-  @Matches(/\S/u, { message: 'bodyKo must not be blank' })
-  @MaxLength(200000)
-  bodyKo!: string;
-
-  @ValidateIf((_, value: unknown) => value !== undefined)
+  @ValidateIf((_, value: unknown) => value !== null)
   @IsDateString({ strict: true })
   @Matches(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u, {
     message: 'publishedAt must include time and timezone',
   })
-  publishedAt?: string;
+  publishedAt: string | null = null;
 }

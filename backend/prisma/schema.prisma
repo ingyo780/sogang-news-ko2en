@@ -1,21 +1,53 @@
 generator client {
-  provider            = "prisma-client"
-  output              = "../src/generated/prisma"
-  moduleFormat        = "esm"
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
   generatedFileExtension = "ts"
-  importFileExtension = "js"
+  importFileExtension    = "js"
 }
 
 datasource db {
   provider = "postgresql"
 }
 
+enum ArticleStatus {
+  COLLECTED
+  TRANSLATING
+  TRANSLATION_FAILED
+  NEEDS_CONFIRMATION
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  PUBLISHING
+  PUBLISHED
+  UPLOAD_FAILED
+  UPLOAD_UNKNOWN
+}
+
 model Article {
-  id          String    @id @default(uuid()) @db.Uuid
-  sourceUrl   String    @unique @db.VarChar(2048)
-  titleKo     String    @db.VarChar(500)
-  bodyKo      String
-  publishedAt DateTime? @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  id            String         @id @default(uuid()) @db.Uuid
+  sourceUrl     String         @unique @db.VarChar(2048)
+  contentBlocks Json
+  authorName    String?        @db.VarChar(200)
+  status        ArticleStatus  @default(COLLECTED)
+  publishedUrl  String?        @db.VarChar(2048)
+  publishedAt   DateTime?      @db.Timestamptz(3)
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+  images        ArticleImage[]
+}
+
+model ArticleImage {
+  id        String  @default(uuid()) @db.VarChar(100)
+  articleId String  @db.Uuid
+  sourceUrl String  @db.VarChar(2048)
+  url       String  @db.VarChar(2048)
+  captionKo String?
+  captionEn String?
+  href      String? @db.VarChar(2048)
+  position  Int
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, id])
+  @@unique([articleId, position])
 }

@@ -1,16 +1,23 @@
+function readString(config: Record<string, unknown>, key: string, fallback = ''): string {
+  const value = config[key];
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string') throw new Error(`${key} must be a string.`);
+  return value;
+}
+
 export function validateEnvironment(config: Record<string, unknown>) {
-  const nodeEnv = String(config.NODE_ENV ?? 'development');
+  const nodeEnv = readString(config, 'NODE_ENV', 'development');
   if (!['development', 'test', 'production'].includes(nodeEnv)) {
     throw new Error('NODE_ENV must be development, test, or production.');
   }
 
-  const rawPort = String(config.PORT ?? '3000');
+  const rawPort = readString(config, 'PORT', '3000');
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535.');
   }
 
-  const databaseUrl = String(config.DATABASE_URL ?? '');
+  const databaseUrl = readString(config, 'DATABASE_URL');
   try {
     const parsed = new URL(databaseUrl);
     if (!['postgresql:', 'postgres:'].includes(parsed.protocol) ||
@@ -21,7 +28,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL.');
   }
 
-  const frontendOrigin = String(config.FRONTEND_ORIGIN ?? 'http://localhost:5173');
+  const frontendOrigin = readString(config, 'FRONTEND_ORIGIN', 'http://localhost:5173');
   try {
     const parsed = new URL(frontendOrigin);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== frontendOrigin) {
@@ -31,10 +38,16 @@ export function validateEnvironment(config: Record<string, unknown>) {
     throw new Error('FRONTEND_ORIGIN must be an HTTP(S) origin without a path or trailing slash.');
   }
 
-  const host = String(config.HOST ?? '127.0.0.1');
+  const host = readString(config, 'HOST', '127.0.0.1');
   if (!host.trim()) throw new Error('HOST must not be empty.');
 
-  const wpBaseUrl = String(config.WP_BASE_URL ?? 'http://localhost:8080');
+  const rawPublishingEnabled = readString(config, 'PUBLISHING_ENABLED', 'false');
+  if (!['true', 'false'].includes(rawPublishingEnabled)) {
+    throw new Error('PUBLISHING_ENABLED must be true or false.');
+  }
+  const publishingEnabled = rawPublishingEnabled === 'true';
+
+  const wpBaseUrl = readString(config, 'WP_BASE_URL', 'http://localhost:8080');
   try {
     const parsed = new URL(wpBaseUrl);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== wpBaseUrl) {
@@ -44,11 +57,15 @@ export function validateEnvironment(config: Record<string, unknown>) {
     throw new Error('WP_BASE_URL must be an HTTP(S) origin without a path or trailing slash.');
   }
 
-  const wpUsername = String(config.WP_USERNAME ?? '');
-  if (!wpUsername.trim()) throw new Error('WP_USERNAME must not be empty.');
+  const wpUsername = readString(config, 'WP_USERNAME').trim();
+  if (publishingEnabled && !wpUsername) {
+    throw new Error('WP_USERNAME must not be empty when PUBLISHING_ENABLED=true.');
+  }
 
-  const wpAppPassword = String(config.WP_APP_PASSWORD ?? '');
-  if (!wpAppPassword.trim()) throw new Error('WP_APP_PASSWORD must not be empty.');
+  const wpAppPassword = readString(config, 'WP_APP_PASSWORD').trim();
+  if (publishingEnabled && !wpAppPassword) {
+    throw new Error('WP_APP_PASSWORD must not be empty when PUBLISHING_ENABLED=true.');
+  }
 
   return {
     NODE_ENV: nodeEnv,
@@ -56,6 +73,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     PORT: port,
     DATABASE_URL: databaseUrl,
     FRONTEND_ORIGIN: frontendOrigin,
+    PUBLISHING_ENABLED: publishingEnabled,
     WP_BASE_URL: wpBaseUrl,
     WP_USERNAME: wpUsername,
     WP_APP_PASSWORD: wpAppPassword,
