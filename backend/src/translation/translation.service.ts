@@ -1,10 +1,11 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import type { ArticleStatus } from '../generated/prisma/client.js';
 import { ArticlesService } from '../articles/articles.service.js';
 import type { ArticleResponse } from '../articles/article.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LlmClient } from './llm.client.js';
-import type { TranslationItem } from './llm.client.js';
+import type { GlossaryEntry, TranslationItem } from './llm.client.js';
+import { ORG_UNITS } from './org-units.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -18,13 +19,29 @@ const TRANSLATABLE: ArticleStatus[] = [
 // 사진 설명은 블록 id와 겹치지 않게 앞에 붙여서 보낸다
 const CAPTION_PREFIX = 'image:';
 
+// 띄어쓰기, 마침표, 가운뎃점(·, ∙ 등)은 빼고 비교한다
+function normalize(text: string): string {
+  return text.replace(/[\s.·∙・‧]/g, '');
+}
+
+// 기사에 실제로 나오는 부서만 직제기구표에서 고른다
+function pickOrgUnits(texts: string[]): GlossaryEntry[] {
+  const normalized = texts.map(normalize);
+  return ORG_UNITS.filter((unit) => {
+    const name = normalize(unit.ko);
+    return normalized.some((text) => text.includes(name));
+  });
+}
+
 @Injectable()
 export class TranslationService {
+  private readonly logger = new Logger(TranslationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly articles: ArticlesService,
     private readonly llm: LlmClient,
-  ) {}
+  ) { }
 
   async translateArticle(id: string): Promise<ArticleResponse> {
     const article = await this.articles.findOne(id); // 없으면 404
@@ -54,10 +71,14 @@ export class TranslationService {
       }
     }
 
-    // 3. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
+    // 3. 직제기구표에서 이 기사에 나오는 부서명을 골라 같이 보낸다.
+    const glossary = pickOrgUnits(items.map((item) => item.textKo));
+    this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
+
+    // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
     let translated: Map<string, string>;
     try {
-      const result = await this.llm.translate(items);
+      const result = await this.llm.translate(items, glossary);
       translated = new Map(result.map((item) => [item.id, item.textEn]));
     } catch (error) {
       await this.prisma.article.update({
@@ -67,7 +88,7 @@ export class TranslationService {
       throw error;
     }
 
-    // 4. 번역 결과를 저장하고 상태를 IN_REVIEW(검토 대기)로 바꾼다.
+    // 5. 번역 결과를 저장하고 상태를 IN_REVIEW(검토 대기)로 바꾼다.
     const contentBlocks = article.contentBlocks.map((block) =>
       block.type === 'image'
         ? block

@@ -17,6 +17,12 @@ export interface TranslatedItem {
   textEn: string;
 }
 
+// 용어 목록 한 줄 
+export interface GlossaryEntry {
+  ko: string;
+  en: string;
+}
+
 // 모델에게 주는 번역 규칙
 const INSTRUCTIONS = [
   'You translate Sogang University news articles from Korean into natural English for international readers.',
@@ -24,6 +30,7 @@ const INSTRUCTIONS = [
   'Write plain text only. Do not use HTML or Markdown.',
   'Keep line breaks where the Korean text has them.',
   'Keep names, numbers, dates and titles accurate. Do not add or leave out information.',
+  'The input may include a glossary of official English names of Sogang University units. When one of these Korean names appears, use the given English name exactly.',
 ].join('\n');
 
 // 답을 반드시 { items: [{ id, textEn }] } 모양의 JSON으로 받기 위한 스키마
@@ -59,7 +66,10 @@ export class LlmClient {
     this.model = config.getOrThrow<string>('OPENAI_MODEL');
   }
 
-  async translate(items: TranslationItem[]): Promise<TranslatedItem[]> {
+  async translate(
+    items: TranslationItem[],
+    glossary: GlossaryEntry[] = [],
+  ): Promise<TranslatedItem[]> {
     if (!this.client) {
       throw new ServiceUnavailableException({
         code: 'TRANSLATION_NOT_CONFIGURED',
@@ -68,19 +78,20 @@ export class LlmClient {
     }
     if (items.length === 0) return [];
 
-    const outputText = await this.request(this.client, items);
+    const outputText = await this.request(this.client, items, glossary);
     return this.parse(items, outputText);
   }
 
   private async request(
     client: OpenAI,
     items: TranslationItem[],
+    glossary: GlossaryEntry[],
   ): Promise<string> {
     try {
       const response = await client.responses.create({
         model: this.model,
         instructions: INSTRUCTIONS,
-        input: JSON.stringify({ items }),
+        input: JSON.stringify({ glossary, items }),
         text: {
           format: {
             type: 'json_schema',
