@@ -10,7 +10,7 @@ export interface PublicationSnapshot {
   sourceUrl: string;
   sourceRegisteredAt: string | null;
   blocks: (
-    | { type: 'subtitle' | 'paragraph'; text: string }
+    | { type: 'subtitle' | 'paragraph'; text: string; href?: string }
     | { type: 'image'; imageId: string }
   )[];
   images: PublicationImage[];

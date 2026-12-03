@@ -65,7 +65,11 @@ export function publicationSnapshot(
         invalid('제목·부제·본문의 영문 번역을 모두 완료해 주세요.');
       if (block.type === 'title') titles.push(block.textEn.trim());
       else
-        snapshot.blocks.push({ type: block.type, text: block.textEn.trim() });
+        snapshot.blocks.push({
+          type: block.type,
+          text: block.textEn.trim(),
+          ...(block.href ? { href: articleWebUrl(block.href) } : {}),
+        });
     }
   }
   snapshot.title = titles.join('\n');
@@ -134,7 +138,12 @@ export function renderPublication(
   const body = snapshot.blocks.map((block) => {
     if (block.type !== 'image') {
       const tag = block.type === 'subtitle' ? 'h2' : 'p';
-      return `<${tag}>${textHtml(block.text)}</${tag}>`;
+      const text = textHtml(block.text);
+      // 원문에서 문단 전체가 링크였으면 영문 문단도 같은 주소로 연결
+      const content = block.href
+        ? `<a href="${escapeHtml(safeWebUrl(block.href))}" rel="noopener noreferrer">${text}</a>`
+        : text;
+      return `<${tag}>${content}</${tag}>`;
     }
     const image = snapshot.images.find((item) => item.id === block.imageId);
     const uploaded = media[block.imageId];
