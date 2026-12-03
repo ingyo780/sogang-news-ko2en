@@ -255,7 +255,45 @@ ul {
   width: 100%;
   margin-top: 20px;
 }
+.detail-title {
+  margin-top: 20px;
+}
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.comparison-block {
+  margin-top: 20px;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #d8dde3;
+  border-radius: 4px;
+}
+.comparison-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.comparison-columns p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comparison-columns h3 {
+  margin-top: 0;
+}
+.comparison-image {
+  display: block;
+  max-width: 100%;
+  max-height: 400px;
+  margin: 0 auto 20px;
+  object-fit: contain;
+}
 @media (max-width: 760px) {
+  .comparison-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }

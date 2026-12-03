@@ -41,15 +41,20 @@ export class TranslationService {
     private readonly prisma: PrismaService,
     private readonly articles: ArticlesService,
     private readonly llm: LlmClient,
-  ) { }
+  ) {}
 
   async translateArticle(id: string): Promise<ArticleResponse> {
     const article = await this.articles.findOne(id); // 없으면 404
+    this.llm.assertConfigured();
+    const sourceVersion = new Date(article.updatedAt);
+    const startedAt = new Date(
+      Math.max(Date.now(), sourceVersion.getTime() + 1),
+    );
 
     // 1. 상태를 TRANSLATING으로 바꾼다. 이미 번역 중이면 여기서 막힌다.
     const started = await this.prisma.article.updateMany({
-      where: { id, status: { in: TRANSLATABLE } },
-      data: { status: 'TRANSLATING' },
+      where: { id, status: { in: TRANSLATABLE }, updatedAt: sourceVersion },
+      data: { status: 'TRANSLATING', updatedAt: startedAt },
     });
     if (started.count === 0) {
       throw new ConflictException({
@@ -76,38 +81,46 @@ export class TranslationService {
     this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
 
     // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
-    let translated: Map<string, string>;
     try {
       const result = await this.llm.translate(items, glossary);
-      translated = new Map(result.map((item) => [item.id, item.textEn]));
-    } catch (error) {
-      await this.prisma.article.update({
-        where: { id },
-        data: { status: 'TRANSLATION_FAILED' },
+      const translated = new Map(result.map((item) => [item.id, item.textEn]));
+      const contentBlocks = article.contentBlocks.map((block) =>
+        block.type === 'image'
+          ? block
+          : { ...block, textEn: translated.get(block.id) ?? null },
+      );
+      await this.prisma.$transaction(async (tx) => {
+        const saved = await tx.article.updateMany({
+          where: { id, status: 'TRANSLATING', updatedAt: startedAt },
+          data: { contentBlocks, status: 'IN_REVIEW' },
+        });
+        if (!saved.count)
+          throw new ConflictException({
+            code: 'ARTICLE_TRANSLATION_CHANGED',
+            message: '번역 중 기사 상태가 변경되어 결과를 저장하지 않았습니다.',
+          });
+        for (const image of article.images) {
+          await tx.articleImage.update({
+            where: { articleId_id: { articleId: id, id: image.id } },
+            data: {
+              captionEn: translated.get(CAPTION_PREFIX + image.id) ?? null,
+            },
+          });
+        }
       });
+    } catch (error) {
+      try {
+        await this.prisma.article.updateMany({
+          where: { id, status: 'TRANSLATING', updatedAt: startedAt },
+          data: { status: 'TRANSLATION_FAILED' },
+        });
+      } catch {
+        this.logger.error(
+          'Could not release translation state. Check database availability.',
+        );
+      }
       throw error;
     }
-
-    // 5. 번역 결과를 저장하고 상태를 IN_REVIEW(검토 대기)로 바꾼다.
-    const contentBlocks = article.contentBlocks.map((block) =>
-      block.type === 'image'
-        ? block
-        : { ...block, textEn: translated.get(block.id) ?? null },
-    );
-    await this.prisma.$transaction([
-      this.prisma.article.update({
-        where: { id },
-        data: { contentBlocks, status: 'IN_REVIEW' },
-      }),
-      ...article.images.map((image) =>
-        this.prisma.articleImage.update({
-          where: { articleId_id: { articleId: id, id: image.id } },
-          data: {
-            captionEn: translated.get(CAPTION_PREFIX + image.id) ?? null,
-          },
-        }),
-      ),
-    ]);
 
     return this.articles.findOne(id);
   }

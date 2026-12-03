@@ -1,0 +1,157 @@
+import {
+  BadGatewayException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { ArticleResponse } from '../articles/article.types.js';
+import type { ArticlesService } from '../articles/articles.service.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import type { LlmClient } from './llm.client.js';
+import { TranslationService } from './translation.service.js';
+
+function setup() {
+  const article: ArticleResponse = {
+    id: '11111111-1111-4111-8111-111111111111',
+    sourceUrl: 'https://www.sogang.ac.kr/ko/detail/551968',
+    status: 'COLLECTED',
+    authorName: null,
+    publishedAt: null,
+    publishedUrl: null,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    contentBlocks: [
+      { id: 'title', type: 'title', textKo: '발전홍보팀 소식', textEn: null },
+      { type: 'image', imageId: 'photo' },
+      {
+        id: 'body',
+        type: 'paragraph',
+        textKo: '교무팀이 안내했다.\n두 번째 줄',
+        textEn: null,
+      },
+    ],
+    images: [
+      {
+        id: 'photo',
+        sourceUrl: 'https://www.sogang.ac.kr/dataview/board/test.png',
+        url: '/uploads/test.png',
+        captionKo: '발전홍보팀 사진',
+        captionEn: null,
+        href: null,
+      },
+    ],
+  };
+  const prisma = {
+    article: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      update: vi.fn().mockResolvedValue({}),
+    },
+    articleImage: { update: vi.fn().mockResolvedValue({}) },
+    $transaction: vi.fn(),
+  };
+  prisma.$transaction.mockImplementation(async (callback) =>
+    typeof callback === 'function' ? callback(prisma) : Promise.all(callback),
+  );
+  const articles = { findOne: vi.fn().mockResolvedValue(article) };
+  const llm = {
+    assertConfigured: vi.fn(),
+    translate: vi.fn().mockResolvedValue([
+      { id: 'title', textEn: 'News from the Office of Public Affairs' },
+      {
+        id: 'body',
+        textEn:
+          'The Office of Academic Administration made an announcement.\nSecond line',
+      },
+      { id: 'image:photo', textEn: 'Office of Public Affairs photo' },
+    ]),
+  };
+  const service = new TranslationService(
+    prisma as unknown as PrismaService,
+    articles as unknown as ArticlesService,
+    llm as unknown as LlmClient,
+  );
+  return { service, article, prisma, articles, llm };
+}
+
+describe('article translation lifecycle', () => {
+  it('includes text and captions, sends matching official unit names and saves under the translation lock', async () => {
+    const { service, article, llm, prisma } = setup();
+    await service.translateArticle(article.id);
+    const [items, glossary] = llm.translate.mock.calls[0];
+    expect(items.map((item: { id: string }) => item.id)).toEqual([
+      'title',
+      'body',
+      'image:photo',
+    ]);
+    expect(glossary).toEqual(
+      expect.arrayContaining([
+        { ko: '발전홍보팀', en: 'Office of Public Affairs' },
+        { ko: '교무팀', en: 'Office of Academic Administration' },
+      ]),
+    );
+    expect(prisma.article.updateMany.mock.calls[0][0].where.updatedAt).toEqual(
+      new Date(article.updatedAt),
+    );
+    expect(prisma.article.updateMany.mock.calls[1][0]).toMatchObject({
+      where: { status: 'TRANSLATING' },
+      data: { status: 'IN_REVIEW' },
+    });
+    expect(
+      prisma.article.updateMany.mock.calls[1][0].data.contentBlocks[1],
+    ).toEqual(article.contentBlocks[1]);
+    expect(prisma.articleImage.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { captionEn: 'Office of Public Affairs photo' },
+      }),
+    );
+  });
+  it('does not call the model when the article is already translating or approved', async () => {
+    const { service, article, prisma, llm } = setup();
+    prisma.article.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(service.translateArticle(article.id)).rejects.toMatchObject({
+      response: { code: 'ARTICLE_NOT_TRANSLATABLE' },
+    });
+    expect(llm.translate).not.toHaveBeenCalled();
+  });
+  it('checks credentials before changing article state', async () => {
+    const { service, article, llm, prisma } = setup();
+    llm.assertConfigured.mockImplementation(() => {
+      throw new ServiceUnavailableException('Not configured');
+    });
+    await expect(service.translateArticle(article.id)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(prisma.article.updateMany).not.toHaveBeenCalled();
+  });
+  it('marks its own translation failed on an API failure', async () => {
+    const { service, article, llm, prisma } = setup();
+    llm.translate.mockRejectedValueOnce(new BadGatewayException('API failed'));
+    await expect(service.translateArticle(article.id)).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+    expect(prisma.article.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: 'TRANSLATING' }),
+        data: { status: 'TRANSLATION_FAILED' },
+      }),
+    );
+  });
+  it('releases its translation state if saving the result fails', async () => {
+    const { service, article, prisma } = setup();
+    prisma.$transaction.mockRejectedValueOnce(new Error('save failed'));
+    await expect(service.translateArticle(article.id)).rejects.toThrow(
+      'save failed',
+    );
+    expect(prisma.article.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: { status: 'TRANSLATION_FAILED' } }),
+    );
+  });
+  it('does not overwrite a changed article or save captions after losing the lock', async () => {
+    const { service, article, prisma } = setup();
+    prisma.article.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    await expect(service.translateArticle(article.id)).rejects.toMatchObject({
+      response: { code: 'ARTICLE_TRANSLATION_CHANGED' },
+    });
+    expect(prisma.articleImage.update).not.toHaveBeenCalled();
+  });
+});

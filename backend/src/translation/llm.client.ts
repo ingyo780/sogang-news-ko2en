@@ -17,7 +17,7 @@ export interface TranslatedItem {
   textEn: string;
 }
 
-// 용어 목록 한 줄 
+// 용어 목록 한 줄
 export interface GlossaryEntry {
   ko: string;
   en: string;
@@ -62,23 +62,33 @@ export class LlmClient {
 
   constructor(config: ConfigService) {
     const apiKey = config.getOrThrow<string>('OPENAI_API_KEY');
-    this.client = apiKey ? new OpenAI({ apiKey }) : null;
+    this.client = apiKey
+      ? new OpenAI({ apiKey, timeout: 180000, maxRetries: 0 })
+      : null;
     this.model = config.getOrThrow<string>('OPENAI_MODEL');
   }
 
-  async translate(
-    items: TranslationItem[],
-    glossary: GlossaryEntry[] = [],
-  ): Promise<TranslatedItem[]> {
+  configuration() {
+    return { configured: this.client !== null, model: this.model };
+  }
+
+  assertConfigured() {
     if (!this.client) {
       throw new ServiceUnavailableException({
         code: 'TRANSLATION_NOT_CONFIGURED',
         message: 'OPENAI_API_KEY가 설정되지 않아 번역할 수 없습니다.',
       });
     }
+  }
+
+  async translate(
+    items: TranslationItem[],
+    glossary: GlossaryEntry[] = [],
+  ): Promise<TranslatedItem[]> {
+    this.assertConfigured();
     if (items.length === 0) return [];
 
-    const outputText = await this.request(this.client, items, glossary);
+    const outputText = await this.request(this.client!, items, glossary);
     return this.parse(items, outputText);
   }
 
@@ -119,9 +129,9 @@ export class LlmClient {
     items: TranslationItem[],
     outputText: string,
   ): TranslatedItem[] {
-    let result: { items: TranslatedItem[] };
+    let result: unknown;
     try {
-      result = JSON.parse(outputText) as { items: TranslatedItem[] };
+      result = JSON.parse(outputText);
     } catch {
       throw new BadGatewayException({
         code: 'TRANSLATION_INVALID_RESPONSE',
@@ -130,9 +140,34 @@ export class LlmClient {
     }
 
     // 보낸 조각이 하나도 빠짐없이 번역돼 돌아왔는지 확인
-    const translated = new Map(
-      result.items.map((item) => [item.id, item.textEn.trim()]),
-    );
+    const invalid = () =>
+      new BadGatewayException({
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        message: 'OpenAI 번역 항목의 형식 또는 ID가 올바르지 않습니다.',
+      });
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      !('items' in result) ||
+      !Array.isArray(result.items)
+    )
+      throw invalid();
+    const expected = new Set(items.map((item) => item.id));
+    const translated = new Map<string, string>();
+    for (const item of result.items as unknown[]) {
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        !('id' in item) ||
+        !('textEn' in item) ||
+        typeof item.id !== 'string' ||
+        typeof item.textEn !== 'string' ||
+        !expected.has(item.id) ||
+        translated.has(item.id)
+      )
+        throw invalid();
+      translated.set(item.id, item.textEn.trim());
+    }
     const missing = items.filter((item) => !translated.get(item.id));
     if (missing.length > 0) {
       throw new BadGatewayException({

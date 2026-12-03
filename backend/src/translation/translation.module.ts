@@ -4,10 +4,11 @@ import { PrismaModule } from '../prisma/prisma.module.js';
 import { LlmClient } from './llm.client.js';
 import { TranslationController } from './translation.controller.js';
 import { TranslationService } from './translation.service.js';
+import { TranslationConfigController } from './translation-config.controller.js';
 
 @Module({
   imports: [ArticlesModule, PrismaModule],
-  controllers: [TranslationController],
+  controllers: [TranslationController, TranslationConfigController],
   providers: [TranslationService, LlmClient],
 })
 export class TranslationModule {}

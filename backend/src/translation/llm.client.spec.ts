@@ -1,0 +1,120 @@
+import { ConfigService } from '@nestjs/config';
+import { LlmClient } from './llm.client.js';
+
+const { request, ApiFailure } = vi.hoisted(() => {
+  class ApiFailure extends Error {
+    status = 429;
+  }
+  return { request: vi.fn(), ApiFailure };
+});
+vi.mock('openai', () => ({
+  default: class {
+    static APIError = ApiFailure;
+    responses = { create: request };
+  },
+}));
+
+const items = [
+  { id: 'title', textKo: '제목' },
+  { id: 'body', textKo: '본문' },
+];
+function client(key = 'test-key') {
+  return new LlmClient(
+    new ConfigService({ OPENAI_API_KEY: key, OPENAI_MODEL: 'test-model' }),
+  );
+}
+function respond(value: unknown) {
+  request.mockResolvedValue({
+    status: 'completed',
+    output_text: JSON.stringify(value),
+  });
+}
+beforeEach(() => request.mockReset());
+
+describe('translation response validation', () => {
+  it('exposes configuration without exposing the API key', () => {
+    expect(client('private-test-key').configuration()).toEqual({
+      configured: true,
+      model: 'test-model',
+    });
+    expect(client('').configuration()).toEqual({
+      configured: false,
+      model: 'test-model',
+    });
+  });
+  it('matches IDs rather than output order and preserves line breaks', async () => {
+    respond({
+      items: [
+        { id: 'body', textEn: 'First\nSecond' },
+        { id: 'title', textEn: ' Title ' },
+      ],
+    });
+    expect(
+      await client().translate(items, [
+        { ko: '발전홍보팀', en: 'Office of Public Affairs' },
+      ]),
+    ).toEqual([
+      { id: 'title', textEn: 'Title' },
+      { id: 'body', textEn: 'First\nSecond' },
+    ]);
+    expect(JSON.parse(request.mock.calls[0][0].input).glossary).toEqual([
+      { ko: '발전홍보팀', en: 'Office of Public Affairs' },
+    ]);
+  });
+  it.each([
+    null,
+    {},
+    { items: null },
+    { items: 'wrong' },
+    { items: [{ id: 'title', textEn: 123 }] },
+    {
+      items: [
+        { id: 'title', textEn: 'A' },
+        { id: 'title', textEn: 'B' },
+      ],
+    },
+    {
+      items: [
+        { id: 'title', textEn: 'A' },
+        { id: 'body', textEn: 'B' },
+        { id: 'extra', textEn: 'C' },
+      ],
+    },
+  ])('rejects malformed or ambiguous output: %j', async (value) => {
+    respond(value);
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INVALID_RESPONSE' },
+    });
+  });
+  it('rejects missing or empty translations', async () => {
+    respond({ items: [{ id: 'title', textEn: 'Title' }] });
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INCOMPLETE' },
+    });
+    respond({
+      items: [
+        { id: 'title', textEn: 'Title' },
+        { id: 'body', textEn: ' ' },
+      ],
+    });
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INCOMPLETE' },
+    });
+  });
+  it('maps API errors and incomplete responses to explicit errors', async () => {
+    request.mockRejectedValueOnce(new ApiFailure('quota'));
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_API_FAILED' },
+    });
+    request.mockResolvedValueOnce({ status: 'incomplete', output_text: '' });
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INCOMPLETE' },
+    });
+  });
+  it('rejects missing credentials without making a request', async () => {
+    await expect(client('').translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_NOT_CONFIGURED' },
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+});
