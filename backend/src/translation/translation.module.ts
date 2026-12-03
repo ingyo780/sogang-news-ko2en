@@ -1,0 +1,13 @@
+import { Module } from '@nestjs/common';
+import { ArticlesModule } from '../articles/articles.module.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { LlmClient } from './llm.client.js';
+import { TranslationController } from './translation.controller.js';
+import { TranslationService } from './translation.service.js';
+
+@Module({
+  imports: [ArticlesModule, PrismaModule],
+  controllers: [TranslationController],
+  providers: [TranslationService, LlmClient],
+})
+export class TranslationModule {}

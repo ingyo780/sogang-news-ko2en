@@ -125,6 +125,10 @@ export function validateEnvironment(config: Record<string, unknown>) {
     );
   }
 
+    const openaiApiKey = readString(config, 'OPENAI_API_KEY').trim();
+  const openaiModel = readString(config, 'OPENAI_MODEL', 'gpt-6.2-sol').trim();
+  if (!openaiModel) throw new Error('OPENAI_MODEL must not be empty.');
+  
   return {
     NODE_ENV: nodeEnv,
     HOST: host,
@@ -137,5 +141,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     WP_BASE_URL: wpBaseUrl,
     WP_USERNAME: wpUsername,
     WP_APP_PASSWORD: wpAppPassword,
+    OPENAI_API_KEY: openaiApiKey,
+    OPENAI_MODEL: openaiModel,
   };
 }
