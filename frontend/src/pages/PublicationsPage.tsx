@@ -8,6 +8,7 @@ import {
 } from "../api/articles";
 import type { ArticleStatus, ArticleSummary, Publication } from "../types";
 import { formatDate, statusLabel } from "../utils/articleStatus";
+import { confirmPublish } from "../utils/confirmPublish";
 
 type Tab = "ready" | "publishing" | "published" | "failed";
 const tabs: { id: Tab; label: string; statuses: ArticleStatus[] }[] = [
@@ -102,6 +103,14 @@ export default function PublicationsPage() {
 
   async function publishSelected() {
     if (running.current || !selected.length) return;
+    if (
+      !confirmPublish(
+        selected.map(
+          (id) => articles.find((article) => article.id === id)?.titleKo ?? id,
+        ),
+      )
+    )
+      return;
     running.current = true;
     setBusy(true);
     setActionErrors([]);
@@ -130,6 +139,12 @@ export default function PublicationsPage() {
   }
   async function retry(article: ArticleSummary) {
     if (running.current) return;
+    // 재시도는 다시 게시하는 것이므로 확인한다. 결과 확인(UNKNOWN)은 게시하지 않는다.
+    if (
+      article.status === "UPLOAD_FAILED" &&
+      !confirmPublish([article.titleKo])
+    )
+      return;
     running.current = true;
     setBusy(true);
     setError("");

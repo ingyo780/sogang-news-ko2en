@@ -23,6 +23,7 @@ import {
 } from "../utils/reviewWorkspace";
 import type { ReviewDraft } from "../utils/reviewWorkspace";
 import { statusLabel } from "../utils/articleStatus";
+import { confirmPublish } from "../utils/confirmPublish";
 
 type Editor = {
   key: string;
@@ -269,6 +270,22 @@ function TranslationWorkspace({
       : article?.status === "APPROVED"
         ? [article]
         : [];
+  // 버튼이 꺼져 있을 때 왜 꺼졌는지 하단에 알려 준다
+  const remaining = items.filter(
+    (item) => !draft?.checks.includes(item.key),
+  ).length;
+  const missing = items.filter((item) => item.missing).length;
+  const footerHint = !article
+    ? ""
+    : !editable
+      ? article.status === "APPROVED"
+        ? "검사 완료된 기사입니다. 게시 범위를 고른 뒤 게시를 누르세요."
+        : `${statusLabel[article.status]} 상태라 수정과 검사 완료를 할 수 없습니다.`
+      : missing
+        ? `영문이 비어 있는 항목이 ${missing}개 있습니다. 수정에서 영문을 채우거나 재번역해 주세요.`
+        : !complete
+          ? `확인 항목 ${remaining}개가 남았습니다. 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 항목을 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
+          : "모든 항목을 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
   useEffect(() => {
     if (!hasUnsaved) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -364,6 +381,7 @@ function TranslationWorkspace({
   }
   async function publish() {
     if (running.current || !publishTargets.length) return;
+    if (!confirmPublish(publishTargets.map(articleTitle))) return;
     running.current = true;
     setBusyLabel("게시 요청 중");
     setError("");
@@ -765,6 +783,7 @@ function TranslationWorkspace({
               </span>
               <button
                 disabled={!editable || !dirty || busy}
+                title={editable && !dirty ? "바뀐 내용이 없습니다." : undefined}
                 onClick={() => save(false)}
               >
                 임시저장
@@ -787,6 +806,11 @@ function TranslationWorkspace({
               <button
                 className="primary-button"
                 disabled={!editable || !complete || busy}
+                title={
+                  editable && !complete
+                    ? `확인 항목 ${remaining}개가 남았습니다.`
+                    : undefined
+                }
                 onClick={() => save(true)}
               >
                 검사 완료
@@ -821,17 +845,18 @@ function TranslationWorkspace({
               <button
                 className="publish-button"
                 disabled={busy || !publishTargets.length}
+                title={
+                  publishTargets.length
+                    ? undefined
+                    : "검사 완료된 기사만 게시할 수 있습니다."
+                }
                 onClick={publish}
               >
                 게시 ({publishTargets.length}건)
               </button>
             </div>
             <div className="footer-help">
-              <span>
-                {editable && !complete
-                  ? "우측 확인 항목을 모두 확인하면 검사 완료할 수 있습니다."
-                  : "검사 완료된 기사만 게시할 수 있습니다."}
-              </span>
+              <span role="status">{footerHint}</span>
               <button disabled={busy || dirty} onClick={refreshCurrent}>
                 결과 새로고침
               </button>
