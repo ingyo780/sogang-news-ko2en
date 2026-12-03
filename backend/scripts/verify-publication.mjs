@@ -1,0 +1,451 @@
+// Actual HTTP + isolated PostgreSQL + local WordPress integration check.
+// Credentials are read from backend/.env and never written to logs or fixtures.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { config } from 'dotenv';
+import pg from 'pg';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+config({ path: path.join(root, '.env'), quiet: true });
+const keepPost = process.argv.includes('--keep-post');
+const runId = randomUUID().replaceAll('-', '');
+const databaseName = `publication_verify_${runId}`;
+assert.match(databaseName, /^publication_verify_[0-9a-f]{32}$/);
+const databaseUrl = new URL(process.env.DATABASE_URL);
+assert.notEqual(databaseUrl.pathname, `/${databaseName}`);
+databaseUrl.pathname = `/${databaseName}`;
+const workRoot = path.join(root, 'work');
+const storageRoot = path.join(workRoot, `publication-${runId}`);
+const inside = path.relative(workRoot, storageRoot);
+assert.ok(inside && !inside.startsWith('..') && !path.isAbsolute(inside));
+const wpBase = process.env.WP_BASE_URL ?? 'http://localhost:8080';
+assert.ok(
+  ['localhost', '127.0.0.1', '[::1]'].includes(new URL(wpBase).hostname),
+  'This verification only supports local WordPress.',
+);
+assert.ok(
+  process.env.WP_USERNAME && process.env.WP_APP_PASSWORD,
+  'Configure WP_USERNAME and WP_APP_PASSWORD in backend/.env.',
+);
+const authorization = `Basic ${Buffer.from(`${process.env.WP_USERNAME}:${process.env.WP_APP_PASSWORD}`).toString('base64')}`;
+const admin = new pg.Client({
+  connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 5000,
+});
+let connection;
+let server;
+let databaseCreated = false;
+let wpPostId;
+const wpMediaIds = [];
+const checks = [];
+let developmentFingerprint;
+const pass = (name) => {
+  checks.push(name);
+  console.log(JSON.stringify({ passed: name }));
+};
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+async function fingerprint() {
+  const articles = (
+    await admin.query(
+      'SELECT row_to_json(a) AS row FROM "Article" a ORDER BY "id"',
+    )
+  ).rows;
+  const images = (
+    await admin.query(
+      'SELECT row_to_json(i) AS row FROM "ArticleImage" i ORDER BY "articleId", "id"',
+    )
+  ).rows;
+  return hash(JSON.stringify({ articles, images }));
+}
+async function wordpress(endpoint, method = 'GET', body) {
+  const [route, query] = endpoint.split('?');
+  const url = new URL(`${wpBase}/`);
+  url.searchParams.set('rest_route', `/wp/v2/${route}`);
+  for (const [key, value] of new URLSearchParams(query))
+    url.searchParams.append(key, value);
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: authorization,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+  assert.ok(response.ok, `WordPress ${method} returned ${response.status}.`);
+  return response.json();
+}
+try {
+  await wordpress('users/me?context=edit');
+  pass('WordPress application-password authentication');
+  await admin.connect();
+  developmentFingerprint = await fingerprint();
+  await admin.query(`CREATE DATABASE "${databaseName}"`);
+  databaseCreated = true;
+  await fs.mkdir(storageRoot, { recursive: true });
+  const environment = {
+    ...process.env,
+    DATABASE_URL: databaseUrl.toString(),
+    STORAGE_ROOT: storageRoot,
+    PUBLISHING_ENABLED: 'true',
+    OBSERVE_APP_KEY: '',
+    OBSERVE_APP_SECRET: '',
+  };
+  const migration = spawnSync(
+    process.execPath,
+    ['node_modules/prisma/build/index.js', 'migrate', 'deploy'],
+    { cwd: root, env: environment, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(
+    migration.status,
+    0,
+    'Could not initialize the isolated database.',
+  );
+  connection = new pg.Client({ connectionString: databaseUrl.toString() });
+  await connection.connect();
+  const articleId = randomUUID();
+  const imageId = randomUUID();
+  let sample = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ1EAAAAASUVORK5CYII=',
+    'base64',
+  );
+  let extension = 'png';
+  const existing = (
+    await admin.query(
+      'SELECT "url" FROM "ArticleImage" ORDER BY "articleId", "position" LIMIT 1',
+    )
+  ).rows[0];
+  if (existing) {
+    const pathname = new URL(existing.url, 'http://local.invalid').pathname;
+    if (
+      /^\/uploads\/articles\/[0-9a-f-]{36}\/[a-zA-Z0-9_-]+\.(?:png|jpg|jpeg|webp|gif)$/u.test(
+        pathname,
+      )
+    ) {
+      const source = path.join(
+        path.resolve(root, process.env.STORAGE_ROOT ?? 'storage'),
+        'images',
+        pathname.slice('/uploads/'.length),
+      );
+      try {
+        sample = await fs.readFile(source);
+        extension = path.extname(source).slice(1);
+      } catch {
+        /* Use the embedded PNG on a clean checkout. */
+      }
+    }
+  }
+  const imageDirectory = path.join(
+    storageRoot,
+    'images',
+    'articles',
+    articleId,
+  );
+  await fs.mkdir(imageDirectory, { recursive: true });
+  await fs.writeFile(
+    path.join(imageDirectory, `${imageId}.${extension}`),
+    sample,
+  );
+  const sourceDate = '2026-12-02T05:00:00.000Z';
+  const title = 'Test publication: English news publishing is ready';
+  const blocks = [
+    { id: 'title', type: 'title', textKo: '게시 검증 기사', textEn: title },
+    {
+      id: 'subtitle',
+      type: 'subtitle',
+      textKo: '부제',
+      textEn: 'A local WordPress publishing test',
+    },
+    {
+      id: 'body',
+      type: 'paragraph',
+      textKo: '본문',
+      textEn:
+        'This sample article verifies the publishing pipeline.\nIt is test content, not an official university news release.',
+    },
+    { type: 'image', imageId },
+    {
+      id: 'last',
+      type: 'paragraph',
+      textKo: '마지막 문단',
+      textEn:
+        'Text after the image. Literal markup remains text: <script>example</script>.',
+    },
+  ];
+  await connection.query(
+    'INSERT INTO "Article" ("id", "sourceUrl", "contentBlocks", "status", "publishedAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,NOW())',
+    [
+      articleId,
+      `https://www.sogang.ac.kr/ko/detail/1?publication-test=${runId}`,
+      JSON.stringify(blocks),
+      'APPROVED',
+      sourceDate,
+    ],
+  );
+  await connection.query(
+    'INSERT INTO "ArticleImage" ("articleId","id","sourceUrl","url","captionKo","captionEn","href","position") VALUES ($1,$2,$3,$4,$5,$6,$7,0)',
+    [
+      articleId,
+      imageId,
+      'https://www.sogang.ac.kr/dataview/board/test/image.png',
+      `/uploads/articles/${articleId}/${imageId}.${extension}`,
+      '테스트 사진 설명',
+      'Test image\nA caption preserved across the publishing pipeline.',
+      'https://www.sogang.ac.kr/en/',
+    ],
+  );
+  const reservation = net.createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const port = reservation.address().port;
+  await new Promise((resolve, reject) =>
+    reservation.close((error) => (error ? reject(error) : resolve())),
+  );
+  const origin = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, ['dist/main.js'], {
+    cwd: root,
+    env: { ...environment, PORT: String(port), HOST: '127.0.0.1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  // Suppress logs: HTTP assertions report only public error codes and no environment values.
+  server.stdout.resume();
+  server.stderr.resume();
+  let ready = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (server.exitCode !== null) break;
+    try {
+      if (
+        (
+          await fetch(`${origin}/api/health/db`, {
+            signal: AbortSignal.timeout(1000),
+          })
+        ).ok
+      ) {
+        ready = true;
+        break;
+      }
+    } catch {
+      /* Await startup. */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.ok(ready, 'Isolated backend did not start.');
+  async function api(suffix, method = 'GET') {
+    const response = await fetch(`${origin}/api/articles/${suffix}`, {
+      method,
+      signal: AbortSignal.timeout(10000),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  assert.equal((await api('not-a-uuid/publish', 'POST')).status, 400);
+  assert.equal((await api(`${randomUUID()}/publish`, 'POST')).status, 404);
+  assert.equal((await api(`${randomUUID()}/publication`)).status, 404);
+  const invalidId = randomUUID();
+  await connection.query(
+    'INSERT INTO "Article" ("id","sourceUrl","contentBlocks","status","updatedAt") VALUES ($1,$2,$3,\'COLLECTED\',NOW())',
+    [
+      invalidId,
+      `https://www.sogang.ac.kr/ko/detail/2?publication-test=${runId}`,
+      JSON.stringify([
+        { id: 'title', type: 'title', textKo: '미번역', textEn: null },
+      ]),
+    ],
+  );
+  assert.equal(
+    (await api(`${invalidId}/publish`, 'POST')).body.code,
+    'ARTICLE_NOT_APPROVED',
+  );
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'APPROVED\' WHERE "id"=$1',
+    [invalidId],
+  );
+  assert.equal(
+    (await api(`${invalidId}/publish`, 'POST')).body.code,
+    'ARTICLE_NOT_READY_TO_PUBLISH',
+  );
+  assert.equal(
+    (await connection.query('SELECT COUNT(*)::int AS count FROM "Publication"'))
+      .rows[0].count,
+    0,
+  );
+  pass(
+    'invalid IDs, missing resources, unapproved articles and untranslated text rejected',
+  );
+  const starts = await Promise.all([
+    api(`${articleId}/publish`, 'POST'),
+    api(`${articleId}/publish`, 'POST'),
+  ]);
+  for (const started of starts) assert.equal(started.status, 202);
+  let job;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    job = (await api(`${articleId}/publication`)).body;
+    if (['PUBLISHED', 'FAILED', 'UNKNOWN'].includes(job.state)) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  wpPostId = job.postId;
+  const stored = (
+    await connection.query(
+      'SELECT "media" FROM "Publication" WHERE "articleId"=$1',
+      [articleId],
+    )
+  ).rows[0];
+  wpMediaIds.push(...Object.values(stored.media).map((media) => media.id));
+  assert.equal(job.state, 'PUBLISHED', JSON.stringify(job.error));
+  assert.equal(job.totalImages, 1);
+  assert.equal(job.uploadedImages, 1);
+  assert.equal(job.attempts, 1);
+  const published = await wordpress(`posts/${wpPostId}?context=edit`);
+  assert.equal(published.status, 'publish');
+  assert.equal(published.title.raw, title);
+  assert.equal(published.featured_media, wpMediaIds[0]);
+  assert.ok(
+    published.content.raw.indexOf('<h2>') <
+      published.content.raw.indexOf('<figure>'),
+  );
+  assert.ok(
+    published.content.raw.indexOf('<figure>') <
+      published.content.raw.indexOf('Text after the image'),
+  );
+  assert.ok(!published.content.raw.includes('<script>'));
+  assert.ok(published.content.raw.includes('&lt;script&gt;'));
+  assert.ok(published.content.raw.includes('Test image<br>'));
+  const uploaded = await wordpress(`media/${wpMediaIds[0]}?context=edit`);
+  const image = await fetch(uploaded.source_url);
+  assert.equal(image.status, 200);
+  assert.equal(hash(Buffer.from(await image.arrayBuffer())), hash(sample));
+  const row = (
+    await connection.query(
+      'SELECT "status","publishedAt","publishedUrl" FROM "Article" WHERE "id"=$1',
+      [articleId],
+    )
+  ).rows[0];
+  assert.equal(row.status, 'PUBLISHED');
+  assert.equal(row.publishedAt.toISOString(), sourceDate);
+  assert.equal(row.publishedUrl, published.link);
+  const page = await (await fetch(published.link)).text();
+  assert.ok(page.includes('sogang-newsroom/style.css'));
+  assert.ok(page.includes('Test website'));
+  assert.ok(page.includes(title));
+  pass(
+    'real WordPress post, thumbnail, ordered content, escaped text, captions and image bytes verified',
+  );
+  const repeat = await api(`${articleId}/publish`, 'POST');
+  assert.equal(repeat.body.postId, wpPostId);
+  const matching = await wordpress(
+    `posts?slug=sogang-article-${articleId}&context=edit`,
+  );
+  assert.equal(matching.length, 1);
+  pass(
+    'concurrent and repeated publish requests reuse one post and preserve original registration date',
+  );
+  // Simulate lost responses after a draft and its image were created.
+  await wordpress(`posts/${wpPostId}`, 'POST', { status: 'draft' });
+  await connection.query(
+    'UPDATE "Publication" SET "state"=\'RUNNING\', "phase"=\'MEDIA\', "postId"=NULL, "media"=\'{}\', "pendingImageId"=$3, "owner"=$2, "leaseUntil"=NOW()-INTERVAL \'5 minutes\' WHERE "articleId"=$1',
+    [articleId, randomUUID(), imageId],
+  );
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'PUBLISHING\' WHERE "id"=$1',
+    [articleId],
+  );
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if ((await api(`${articleId}/publication`)).body.state === 'UNKNOWN') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal((await api(`${articleId}/publication`)).body.state, 'UNKNOWN');
+  assert.equal(
+    (await api(`${articleId}/publish`, 'POST')).body.code,
+    'PUBLICATION_RESULT_UNKNOWN',
+  );
+  const reconciled = await api(`${articleId}/publication/reconcile`, 'POST');
+  assert.equal(reconciled.body.state, 'QUEUED');
+  assert.equal(reconciled.body.postId, wpPostId);
+  assert.equal(reconciled.body.uploadedImages, 1);
+  for (let attempt = 0; attempt < 60; attempt++) {
+    job = (await api(`${articleId}/publication`)).body;
+    if (job.state === 'PUBLISHED') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(job.state, 'PUBLISHED');
+  assert.equal(job.postId, wpPostId);
+  assert.equal(
+    (await wordpress(`posts?slug=sogang-article-${articleId}&context=edit`))
+      .length,
+    1,
+  );
+  assert.equal(
+    (
+      await wordpress(
+        `media?slug=sogang-image-${articleId}-${imageId}&context=edit`,
+      )
+    ).length,
+    1,
+  );
+  pass(
+    'expired worker becomes UNKNOWN; reconciliation recovers the existing draft and image without duplicates',
+  );
+  await connection.query(
+    'UPDATE "Publication" SET "state"=\'UNKNOWN\', "phase"=\'PUBLISH\' WHERE "articleId"=$1',
+    [articleId],
+  );
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'UPLOAD_UNKNOWN\' WHERE "id"=$1',
+    [articleId],
+  );
+  const confirmed = await api(`${articleId}/publication/reconcile`, 'POST');
+  assert.equal(confirmed.body.state, 'PUBLISHED');
+  assert.equal(confirmed.body.postId, wpPostId);
+  pass('lost final publish response resolves to the already published post');
+  await fs.writeFile(
+    path.join(workRoot, 'publication-verification-result.json'),
+    JSON.stringify(
+      { success: true, checks, previewUrl: published.link, keptPost: keepPost },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    JSON.stringify({
+      success: true,
+      previewUrl: published.link,
+      keptPost: keepPost,
+    }),
+  );
+} catch (error) {
+  console.error(
+    error instanceof Error ? error.message : 'Publication verification failed.',
+  );
+  process.exitCode = 1;
+} finally {
+  if (server && server.exitCode === null) {
+    const exited = once(server, 'exit');
+    server.kill();
+    await exited;
+  }
+  await connection?.end();
+  if (databaseCreated)
+    await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+  if (developmentFingerprint)
+    assert.equal(
+      await fingerprint(),
+      developmentFingerprint,
+      'Existing development articles changed.',
+    );
+  await admin.end();
+  if (!keepPost) {
+    if (wpPostId) await wordpress(`posts/${wpPostId}?force=true`, 'DELETE');
+    for (const id of wpMediaIds)
+      await wordpress(`media/${id}?force=true`, 'DELETE');
+  }
+  const cleanupTarget = path.resolve(storageRoot);
+  const checked = path.relative(workRoot, cleanupTarget);
+  assert.ok(checked && !checked.startsWith('..') && !path.isAbsolute(checked));
+  await fs.rm(cleanupTarget, { recursive: true, force: true });
+}

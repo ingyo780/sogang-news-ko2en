@@ -98,13 +98,16 @@ export function validateEnvironment(config: Record<string, unknown>) {
     const parsed = new URL(wpBaseUrl);
     if (
       !['http:', 'https:'].includes(parsed.protocol) ||
-      parsed.origin !== wpBaseUrl
+      parsed.origin !== wpBaseUrl ||
+      (publishingEnabled &&
+        parsed.protocol === 'http:' &&
+        !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))
     ) {
       throw new Error();
     }
   } catch {
     throw new Error(
-      'WP_BASE_URL must be an HTTP(S) origin without a path or trailing slash.',
+      'WP_BASE_URL must be an HTTP(S) origin without a path or trailing slash. Publishing over HTTP is only supported on loopback hosts.',
     );
   }
 

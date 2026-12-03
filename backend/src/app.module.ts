@@ -10,6 +10,7 @@ import { ApiExceptionFilter } from './common/filters/api-exception.filter.js';
 import { ArticlesModule } from './articles/articles.module.js';
 import { HealthModule } from './health/health.module.js';
 import { CollectionModule } from './collection/collection.module.js';
+import { PublicationModule } from './publication/publication.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -40,6 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ArticlesModule,
     HealthModule,
     CollectionModule,
+    PublicationModule,
   ],
   controllers: [AppController],
   providers: [
