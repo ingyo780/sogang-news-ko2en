@@ -155,7 +155,12 @@ try {
   const sourceDate = '2026-12-02T05:00:00.000Z';
   const title = 'Test publication: English news publishing is ready';
   const blocks = [
-    { id: 'title', type: 'title', textKo: '게시 검증 기사', textEn: title },
+    {
+      id: 'title',
+      type: 'title',
+      textKo: '게시 검증 기사',
+      textEn: `${title} (draft)`,
+    },
     {
       id: 'subtitle',
       type: 'subtitle',
@@ -184,7 +189,7 @@ try {
       articleId,
       `https://www.sogang.ac.kr/ko/detail/1?publication-test=${runId}`,
       JSON.stringify(blocks),
-      'APPROVED',
+      'IN_REVIEW',
       sourceDate,
     ],
   );
@@ -196,7 +201,7 @@ try {
       'https://www.sogang.ac.kr/dataview/board/test/image.png',
       `/uploads/articles/${articleId}/${imageId}.${extension}`,
       '테스트 사진 설명',
-      'Test image\nA caption preserved across the publishing pipeline.',
+      'Draft image caption',
       'https://www.sogang.ac.kr/en/',
     ],
   );
@@ -237,9 +242,12 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   assert.ok(ready, 'Isolated backend did not start.');
-  async function api(suffix, method = 'GET') {
+  async function api(suffix, method = 'GET', body) {
     const response = await fetch(`${origin}/api/articles/${suffix}`, {
       method,
+      headers:
+        body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
     return { status: response.status, body: await response.json() };
@@ -247,6 +255,77 @@ try {
   assert.equal((await api('not-a-uuid/publish', 'POST')).status, 400);
   assert.equal((await api(`${randomUUID()}/publish`, 'POST')).status, 404);
   assert.equal((await api(`${randomUUID()}/publication`)).status, 404);
+  assert.equal((await api('not-a-uuid/approve', 'POST', {})).status, 400);
+  let current = (await api(articleId)).body;
+  assert.equal(
+    (
+      await api(`${randomUUID()}/approve`, 'POST', {
+        expectedUpdatedAt: current.updatedAt,
+      })
+    ).status,
+    404,
+  );
+  for (const invalid of [
+    {},
+    { expectedUpdatedAt: null },
+    { expectedUpdatedAt: '2026-12-01' },
+    { expectedUpdatedAt: current.updatedAt, status: 'APPROVED' },
+    { expectedUpdatedAt: current.updatedAt, blocks: [null] },
+    {
+      expectedUpdatedAt: current.updatedAt,
+      blocks: [{ id: 'body', textEn: '' }],
+    },
+    {
+      expectedUpdatedAt: current.updatedAt,
+      captions: [{ imageId, captionEn: null }],
+    },
+  ])
+    assert.equal(
+      (await api(`${articleId}/approve`, 'POST', invalid)).status,
+      400,
+    );
+  assert.equal(
+    (
+      await api(`${articleId}/approve`, 'POST', {
+        expectedUpdatedAt: '2020-01-01T00:00:00.000Z',
+      })
+    ).body.code,
+    'ARTICLE_CHANGED',
+  );
+  assert.equal(
+    (await api(`${articleId}/translate`, 'POST', { instructions: null }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await api(`${articleId}/translate`, 'POST', {
+        instructions: 'x'.repeat(4001),
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await api(`${articleId}/translate`, 'POST', {
+        expectedUpdatedAt: '2020-01-01T00:00:00.000Z',
+      })
+    ).body.code,
+    'ARTICLE_CHANGED',
+  );
+  assert.equal((await api('?status=INVALID')).status, 400);
+  assert.equal(
+    (await api('?status=IN_REVIEW&limit=1')).body.items[0].id,
+    articleId,
+  );
+  assert.equal((await api('?status=APPROVED')).body.items.length, 0);
+  assert.equal(
+    (await api(`${articleId}/publish`, 'POST')).body.code,
+    'ARTICLE_NOT_APPROVED',
+  );
+  pass(
+    'review and retranslation HTTP validation, missing resources, stale requests and status filters',
+  );
   const invalidId = randomUUID();
   await connection.query(
     'INSERT INTO "Article" ("id","sourceUrl","contentBlocks","status","updatedAt") VALUES ($1,$2,$3,\'COLLECTED\',NOW())',
@@ -277,6 +356,124 @@ try {
   );
   pass(
     'invalid IDs, missing resources, unapproved articles and untranslated text rejected',
+  );
+  const beforeDraft = current;
+  const savedDraft = await api(`${articleId}/draft`, 'POST', {
+    expectedUpdatedAt: current.updatedAt,
+    blocks: [
+      { id: 'body', textEn: 'An editor saved this draft before approval.' },
+    ],
+    reviewChecks: ['text:body'],
+  });
+  assert.equal(savedDraft.status, 200);
+  assert.equal(savedDraft.body.status, 'IN_REVIEW');
+  assert.equal(savedDraft.body.reviewedAt, null);
+  assert.equal(savedDraft.body.contentVersion, current.contentVersion + 1);
+  assert.deepEqual((await api(articleId)).body.reviewChecks, ['text:body']);
+  assert.equal(
+    (
+      await api(`${articleId}/approve`, 'POST', {
+        expectedUpdatedAt: beforeDraft.updatedAt,
+      })
+    ).status,
+    409,
+  );
+  current = savedDraft.body;
+  assert.equal(
+    (
+      await api(`${articleId}/approve`, 'POST', {
+        expectedUpdatedAt: current.updatedAt,
+        reviewChecks: [],
+      })
+    ).body.code,
+    'REVIEW_INCOMPLETE',
+  );
+  assert.equal(
+    (
+      await api(`${articleId}/draft`, 'POST', {
+        expectedUpdatedAt: current.updatedAt,
+        reviewChecks: ['text:other'],
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await api(`${articleId}/publish`, 'POST')).status, 409);
+  pass(
+    'draft edits and partial checklist persist without approval; stale drafts and incomplete approval are rejected',
+  );
+  // A direct approval and an approval with edits both use the public endpoint.
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'IN_REVIEW\', "contentBlocks"=$2 WHERE "id"=$1',
+    [
+      invalidId,
+      JSON.stringify([
+        {
+          id: 'title',
+          type: 'title',
+          textKo: '검사 완료',
+          textEn: 'Approved without edits',
+        },
+      ]),
+    ],
+  );
+  const simple = (await api(invalidId)).body;
+  assert.equal(
+    (
+      await api(`${invalidId}/approve`, 'POST', {
+        expectedUpdatedAt: simple.updatedAt,
+      })
+    ).body.status,
+    'APPROVED',
+  );
+  const edited = await api(`${articleId}/approve`, 'POST', {
+    expectedUpdatedAt: current.updatedAt,
+    reviewChecks: current.contentBlocks
+      .filter((block) => block.type !== 'image')
+      .map((block) => `text:${block.id}`)
+      .concat(current.images.map((image) => `image:${image.id}`)),
+    blocks: [{ id: 'title', textEn: `${title} ` }],
+    captions: [
+      {
+        imageId,
+        captionEn:
+          'Test image\nA caption preserved across the publishing pipeline. ',
+      },
+    ],
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.status, 'APPROVED');
+  assert.ok(edited.body.reviewedAt);
+  assert.equal(edited.body.reviewedVersion, edited.body.contentVersion);
+  assert.deepEqual(
+    edited.body.contentBlocks,
+    current.contentBlocks.map((block) =>
+      block.type === 'title' ? { ...block, textEn: title } : block,
+    ),
+  );
+  assert.equal(edited.body.contentVersion, current.contentVersion + 1);
+  assert.equal(
+    edited.body.images[0].captionEn,
+    'Test image\nA caption preserved across the publishing pipeline.',
+  );
+  assert.equal(
+    (
+      await api(`${articleId}/approve`, 'POST', {
+        expectedUpdatedAt: edited.body.updatedAt,
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await api(`${articleId}/translate`, 'POST', {})).status, 409);
+  const approvedList = (await api('?status=APPROVED&limit=1')).body;
+  assert.equal(approvedList.items.length, 1);
+  assert.ok(approvedList.nextCursor);
+  const secondPage = (
+    await api(`?status=APPROVED&limit=1&after=${approvedList.nextCursor}`)
+  ).body;
+  assert.equal(secondPage.items.length, 1);
+  assert.notEqual(secondPage.items[0].id, approvedList.items[0].id);
+  pass(
+    'direct approval and edit approval record the reviewed version, reject repeated approval and paginate approved articles',
   );
   const starts = await Promise.all([
     api(`${articleId}/publish`, 'POST'),

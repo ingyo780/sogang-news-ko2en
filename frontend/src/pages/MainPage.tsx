@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { collectArticle, summarizeArticle } from "../api/articles";
+import { collectArticle } from "../api/articles";
 import ArticleList from "../components/ArticleList";
 import TranslationPanel from "../components/TranslationPanel";
 import type { ArticleSummary } from "../types";
@@ -187,13 +187,6 @@ function MainPage() {
         </section>
         <TranslationPanel
           targets={targets}
-          onTranslated={(article) =>
-            setArticles((current) =>
-              current.map((item) =>
-                item.id === article.id ? summarizeArticle(article) : item,
-              ),
-            )
-          }
           onRemove={(sourceUrl) =>
             setSelectedUrls((current) =>
               current.filter((item) => item !== sourceUrl),

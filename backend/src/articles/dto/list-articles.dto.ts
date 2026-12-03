@@ -1,7 +1,12 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsUUID, Max, Min, ValidateIf } from 'class-validator';
+import { IsEnum, IsInt, IsUUID, Max, Min, ValidateIf } from 'class-validator';
+import { ArticleStatus } from '../../generated/prisma/client.js';
 
 export class ListArticlesDto {
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsEnum(ArticleStatus)
+  status?: ArticleStatus;
+
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsUUID()
   after?: string;

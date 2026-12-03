@@ -20,8 +20,10 @@ export const mockArticles: Article[] = [
       {
         id: "article-1-paragraph-1",
         type: "paragraph",
-        textKo: "인공지능학과는 12월 10일 학생들을 대상으로 겨울 특강을 연다고 밝혔다.",
-        textEn: "The Department of Artificial Intelligence announced that it will hold a winter lecture for students on December 10.",
+        textKo:
+          "인공지능학과는 12월 10일 학생들을 대상으로 겨울 특강을 연다고 밝혔다.",
+        textEn:
+          "The Department of Artificial Intelligence announced that it will hold a winter lecture for students on December 10.",
       },
     ],
     publishedAt: "2026-11-28T09:00:00.000Z",
@@ -40,6 +42,11 @@ export const mockArticles: Article[] = [
     ],
     status: "IN_REVIEW",
     publishedUrl: null,
+    contentVersion: 1,
+    reviewedVersion: null,
+    reviewedAt: null,
+    translationInstructions: null,
+    reviewChecks: [],
   },
   {
     id: "00000000-0000-4000-8000-000000000002",
@@ -65,6 +72,11 @@ export const mockArticles: Article[] = [
     images: [],
     status: "COLLECTED",
     publishedUrl: null,
+    contentVersion: 1,
+    reviewedVersion: null,
+    reviewedAt: null,
+    translationInstructions: null,
+    reviewChecks: [],
   },
   {
     id: "00000000-0000-4000-8000-000000000003",
@@ -74,14 +86,16 @@ export const mockArticles: Article[] = [
         id: "article-3-title",
         type: "title",
         textKo: "학생 봉사단, 지역 아동 교육 봉사",
-        textEn: "Student Volunteer Group Provides Education Service to Local Children",
+        textEn:
+          "Student Volunteer Group Provides Education Service to Local Children",
       },
       { type: "image", imageId: "article-3-image-1" },
       {
         id: "article-3-paragraph-1",
         type: "paragraph",
         textKo: "학생 봉사단이 지역 아동센터에서 교육 봉사를 진행했다.",
-        textEn: "The student volunteer group provided educational volunteer service at a local children's center.",
+        textEn:
+          "The student volunteer group provided educational volunteer service at a local children's center.",
       },
       { type: "image", imageId: "article-3-image-2" },
     ],
@@ -109,5 +123,10 @@ export const mockArticles: Article[] = [
     ],
     status: "PUBLISHED",
     publishedUrl: "https://example.com/wp/3",
+    contentVersion: 1,
+    reviewedVersion: 1,
+    reviewedAt: "2026-12-01T00:00:00Z",
+    translationInstructions: null,
+    reviewChecks: [],
   },
 ];

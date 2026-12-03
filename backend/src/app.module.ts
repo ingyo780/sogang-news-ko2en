@@ -12,6 +12,7 @@ import { HealthModule } from './health/health.module.js';
 import { CollectionModule } from './collection/collection.module.js';
 import { PublicationModule } from './publication/publication.module.js';
 import { TranslationModule } from './translation/translation.module.js';
+import { ReviewModule } from './review/review.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -44,6 +45,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     CollectionModule,
     PublicationModule,
     TranslationModule,
+    ReviewModule,
   ],
   controllers: [AppController],
   providers: [

@@ -29,11 +29,16 @@ export interface ArticleResponse {
   updatedAt: string;
   status: ArticleStatus;
   publishedUrl: string | null;
+  contentVersion: number;
+  reviewedVersion: number | null;
+  reviewedAt: string | null;
+  translationInstructions: string | null;
+  reviewChecks: string[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images'
+  'contentBlocks' | 'images' | 'reviewChecks'
 > & {
   titleKo: string;
   titleEn: string | null;

@@ -1,140 +1,73 @@
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
-import {
-  getArticle,
-  getTranslationConfiguration,
-  translateArticle,
-} from "../api/articles";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { getTranslationConfiguration } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
-import type { Article, ArticleSummary } from "../types";
+import type { ArticleSummary } from "../types";
+import { statusLabel } from "../utils/articleStatus";
 
 interface Props {
   targets: ArticleSummary[];
   onRemove: (url: string) => void;
-  onTranslated: (article: Article) => void;
 }
 
-export default function TranslationPanel({
-  targets,
-  onRemove,
-  onTranslated,
-}: Props) {
+export default function TranslationPanel({ targets, onRemove }: Props) {
+  const navigate = useNavigate();
   const [config, setConfig] = useState<TranslationConfiguration | null>(null);
-  const [configError, setConfigError] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
-  const [results, setResults] = useState<Record<string, string>>({});
-  const running = useRef(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     getTranslationConfiguration()
       .then((value) => {
         if (active) setConfig(value);
       })
-      .catch((error: unknown) => {
+      .catch((error) => {
         if (active)
-          setConfigError(
+          setError(
             error instanceof Error
               ? error.message
-              : "번역 설정을 확인하지 못했습니다.",
+              : "번역 연결을 확인하지 못했습니다.",
           );
       });
     return () => {
       active = false;
     };
-  }, [refresh]);
-
-  // Completed translations are viewed first; retranslation is an explicit action on the detail page.
-  const pending = targets.filter((article) =>
-    [
-      "COLLECTED",
-      "TRANSLATION_FAILED",
-      "NEEDS_CONFIRMATION",
-      "REJECTED",
-    ].includes(article.status),
+  }, []);
+  const needsTranslation = targets.some((article) =>
+    ["COLLECTED", "NEEDS_CONFIRMATION", "REJECTED"].includes(article.status),
   );
-  async function translateSelected() {
-    if (running.current || !config?.configured || !pending.length) return;
-    running.current = true;
-    setBusy(true);
-    const batch = [...pending];
-    let succeeded = 0;
-    try {
-      for (const [index, target] of batch.entries()) {
-        setProgress(
-          `${index + 1}/${batch.length}건 번역 중: ${target.titleKo}`,
-        );
-        setResults((current) => ({ ...current, [target.id]: "번역 중…" }));
-        try {
-          const article = await translateArticle(target.id);
-          onTranslated(article);
-          succeeded++;
-          setResults((current) => ({
-            ...current,
-            [target.id]: "번역 완료 · 검토 대기",
-          }));
-        } catch (error) {
-          setResults((current) => ({
-            ...current,
-            [target.id]: `실패: ${error instanceof Error ? error.message : "번역 요청 실패"}`,
-          }));
-          await getArticle(target.id)
-            .then(onTranslated)
-            .catch(() => undefined);
-        }
-      }
-      setProgress(
-        `번역 완료: 성공 ${succeeded}건, 실패 ${batch.length - succeeded}건`,
-      );
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
+  function openWorkspace() {
+    if (!targets.length) return;
+    const query = new URLSearchParams({
+      ids: targets.map((article) => article.id).join(","),
+      start: "1",
+    });
+    navigate(`/translate?${query}`);
   }
-
   return (
     <section className="panel" aria-labelledby="translation-heading">
-      <h2 id="translation-heading">기사 번역</h2>
+      <h2 id="translation-heading">번역·검증할 기사</h2>
+      <p className="hint">
+        선택한 기사를 하나의 작업 화면에서 번역하고 검증합니다. 완료된 번역은
+        바로 검증할 수 있습니다.
+      </p>
       <div className="translation-settings">
         <p>
-          모델: <strong>{config?.model ?? "확인 중…"}</strong>
+          모델: <strong>{config?.model || "확인 중"}</strong>
         </p>
-        <p className="hint">
-          API 키는 서버의 .env에서 관리하며 브라우저에 저장하지 않습니다.
-        </p>
-        {config && (
-          <p className="hint">
-            서버 API 키:{" "}
-            {config.configured
-              ? "설정됨"
-              : "미설정 · 설정 후 백엔드를 재시작해 주세요."}
-          </p>
+        {config && !config.configured && (
+          <p className="error">서버에 번역 연결이 설정되지 않았습니다.</p>
         )}
-        {configError && (
+        {error && (
           <p className="error" role="alert">
-            {configError}
+            {error}
           </p>
         )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setConfig(null);
-            setConfigError("");
-            setRefresh((value) => value + 1);
-          }}
-        >
-          연결 상태 새로고침
-        </button>
       </div>
-      <h3>
-        번역할 기사 <span className="hint">{targets.length}건</span>
-      </h3>
+      <h3>선택 기사 {targets.length}건</h3>
       <div className="target-list">
         {!targets.length && (
           <p className="empty-state">
-            왼쪽에서 기사를 가져온 후 번역할 기사를 선택해 주세요.
+            왼쪽에서 기사를 가져온 후 작업할 기사를 선택해 주세요.
           </p>
         )}
         <ul>
@@ -142,24 +75,14 @@ export default function TranslationPanel({
             <li key={target.id} className="target-row">
               <div>
                 <strong>{target.titleKo}</strong>
-                <a href={target.sourceUrl} target="_blank" rel="noreferrer">
-                  {target.sourceUrl}
-                </a>
-                <Link to={`/articles/${target.id}`}>원문·번역 결과 보기</Link>
-                <p className="hint" role="status">
-                  {results[target.id] ??
-                    (target.status === "IN_REVIEW"
-                      ? "번역 완료 · 검토 대기"
-                      : target.status === "TRANSLATING"
-                        ? "번역 중"
-                        : "")}
-                </p>
+                <p className="hint">{statusLabel[target.status]}</p>
+                <Link to={`/translate?ids=${target.id}`}>
+                  번역·검증 화면 열기
+                </Link>
               </div>
               <button
-                type="button"
-                disabled={busy}
                 onClick={() => onRemove(target.sourceUrl)}
-                aria-label={`${target.titleKo} 번역 대상에서 제거`}
+                aria-label={`${target.titleKo} 작업 대상에서 제거`}
               >
                 제거
               </button>
@@ -168,19 +91,15 @@ export default function TranslationPanel({
         </ul>
       </div>
       <button
-        type="button"
-        className="translate-button"
-        disabled={busy || !config?.configured || !pending.length}
-        onClick={translateSelected}
+        className="translate-button primary-button"
+        disabled={!targets.length || (needsTranslation && !config?.configured)}
+        onClick={openWorkspace}
       >
-        {busy ? "번역 중…" : `선택 기사 번역하기 (${pending.length}건)`}
+        선택 기사 번역·검증 시작 ({targets.length}건)
       </button>
       <p className="hint">
-        이미 번역된 기사는 결과 보기에서 확인하고, 필요할 때 다시 번역할 수
-        있습니다.
-      </p>
-      <p role="status" aria-live="polite">
-        {progress}
+        작업 화면 상단에서 기사를 전환하고, 하단에서 검사 완료와 게시를
+        진행합니다.
       </p>
     </section>
   );

@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   HttpCode,
   Param,
@@ -6,6 +7,7 @@ import {
   Post,
 } from '@nestjs/common';
 import { TranslationService } from './translation.service.js';
+import { TranslateArticleDto } from './dto/translate-article.dto.js';
 
 @Controller('articles/:id')
 export class TranslationController {
@@ -14,7 +16,10 @@ export class TranslationController {
   // POST /api/articles/:id/translate
   @Post('translate')
   @HttpCode(200)
-  translate(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.translation.translateArticle(id);
+  translate(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: TranslateArticleDto,
+  ) {
+    return this.translation.translateArticle(id, input);
   }
 }
