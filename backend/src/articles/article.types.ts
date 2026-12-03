@@ -6,6 +6,7 @@ export type ArticleContentBlock =
       type: 'title' | 'subtitle' | 'paragraph';
       textKo: string;
       textEn: string | null;
+      href?: string; // 문단 글자 전체가 한 링크일 때만 있음
     }
   | { type: 'image'; imageId: string };
 

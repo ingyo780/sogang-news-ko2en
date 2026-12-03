@@ -8,6 +8,21 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/u.test(value);
 
+// 문단 링크: http(s) 주소만 허용
+const isWebUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return (
+      ['http:', 'https:'].includes(url.protocol) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+};
+
 export function isContentBlocks(
   value: unknown,
 ): value is ArticleContentBlock[] {
@@ -39,8 +54,9 @@ export function isContentBlocks(
         block.textEn === null ||
         (typeof block.textEn === 'string' && !!block.textEn.trim())
       ) ||
+      ('href' in block && !isWebUrl(block.href)) ||
       Object.keys(block).some(
-        (key) => !['id', 'type', 'textKo', 'textEn'].includes(key),
+        (key) => !['id', 'type', 'textKo', 'textEn', 'href'].includes(key),
       )
     )
       return false;
