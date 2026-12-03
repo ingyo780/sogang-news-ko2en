@@ -654,6 +654,16 @@ function TranslationWorkspace({
                               : block.textEn || "번역 전"}
                           </p>
                         )}
+                        {block.type !== "image" && block.href && (
+                          <a
+                            className="segment-link"
+                            href={block.href}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            링크: {block.href}
+                          </a>
+                        )}
                       </section>
                     );
                   })}

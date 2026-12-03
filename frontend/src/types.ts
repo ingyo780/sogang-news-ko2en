@@ -29,6 +29,7 @@ export type ArticleContentBlock =
       type: "title" | "subtitle" | "paragraph";
       textKo: string; // 줄바꿈은 \n으로 표현
       textEn: string | null;
+      href?: string; // 원문에서 문단 글자 전체가 한 링크였을 때만 있음
     }
   | {
       type: "image";

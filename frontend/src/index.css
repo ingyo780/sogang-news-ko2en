@@ -625,6 +625,12 @@ button.segment-text-button:hover:not(:disabled) {
   margin-top: 10px;
   font-size: 14px;
 }
+.segment-link {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
 .check-complete {
   color: #246641;
 }

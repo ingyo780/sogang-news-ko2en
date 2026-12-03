@@ -17,12 +17,21 @@ export default function ArticlePreview({ article }: { article: Article }) {
             )
           );
         }
-        return block.type === "title" ? (
-          <h1 key={block.id}>{block.textEn || "번역 전"}</h1>
-        ) : block.type === "subtitle" ? (
-          <h2 key={block.id}>{block.textEn || "번역 전"}</h2>
+        const text = block.textEn || "번역 전";
+        // 게시할 때처럼 링크 문단은 원문 링크 주소로 연결
+        const content = block.href ? (
+          <a href={block.href} target="_blank" rel="noreferrer">
+            {text}
+          </a>
         ) : (
-          <p key={block.id}>{block.textEn || "번역 전"}</p>
+          text
+        );
+        return block.type === "title" ? (
+          <h1 key={block.id}>{content}</h1>
+        ) : block.type === "subtitle" ? (
+          <h2 key={block.id}>{content}</h2>
+        ) : (
+          <p key={block.id}>{content}</p>
         );
       })}
       <p>
