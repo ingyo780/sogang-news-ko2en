@@ -1,0 +1,137 @@
+import {
+  BadGatewayException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import OpenAI from 'openai';
+
+// 번역할 조각 하나 (제목, 부제, 문단, 사진 설명)
+export interface TranslationItem {
+  id: string;
+  textKo: string;
+}
+
+export interface TranslatedItem {
+  id: string;
+  textEn: string;
+}
+
+// 모델에게 주는 번역 규칙
+const INSTRUCTIONS = [
+  'You translate Sogang University news articles from Korean into natural English for international readers.',
+  'Translate every item and return it with the same id.',
+  'Write plain text only. Do not use HTML or Markdown.',
+  'Keep line breaks where the Korean text has them.',
+  'Keep names, numbers, dates and titles accurate. Do not add or leave out information.',
+].join('\n');
+
+// 답을 반드시 { items: [{ id, textEn }] } 모양의 JSON으로 받기 위한 스키마
+const RESULT_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          textEn: { type: 'string' },
+        },
+        required: ['id', 'textEn'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['items'],
+  additionalProperties: false,
+};
+
+// OpenAI를 부르는 곳은 이 파일 하나뿐이다.
+@Injectable()
+export class LlmClient {
+  private readonly client: OpenAI | null;
+  private readonly model: string;
+
+  constructor(config: ConfigService) {
+    const apiKey = config.getOrThrow<string>('OPENAI_API_KEY');
+    this.client = apiKey ? new OpenAI({ apiKey }) : null;
+    this.model = config.getOrThrow<string>('OPENAI_MODEL');
+  }
+
+  async translate(items: TranslationItem[]): Promise<TranslatedItem[]> {
+    if (!this.client) {
+      throw new ServiceUnavailableException({
+        code: 'TRANSLATION_NOT_CONFIGURED',
+        message: 'OPENAI_API_KEY가 설정되지 않아 번역할 수 없습니다.',
+      });
+    }
+    if (items.length === 0) return [];
+
+    const outputText = await this.request(this.client, items);
+    return this.parse(items, outputText);
+  }
+
+  private async request(
+    client: OpenAI,
+    items: TranslationItem[],
+  ): Promise<string> {
+    try {
+      const response = await client.responses.create({
+        model: this.model,
+        instructions: INSTRUCTIONS,
+        input: JSON.stringify({ items }),
+        text: {
+          format: {
+            type: 'json_schema',
+            name: 'article_translation',
+            schema: RESULT_SCHEMA,
+            strict: true,
+          },
+        },
+      });
+      if (response.status === 'completed') return response.output_text;
+    } catch (error) {
+      if (!(error instanceof OpenAI.APIError)) throw error;
+      throw new BadGatewayException({
+        code: 'TRANSLATION_API_FAILED',
+        message: `OpenAI 요청이 실패했습니다. (${error.status ?? '연결 오류'})`,
+      });
+    }
+    throw new BadGatewayException({
+      code: 'TRANSLATION_INCOMPLETE',
+      message: 'OpenAI 응답이 끝까지 오지 않았습니다.',
+    });
+  }
+
+  private parse(
+    items: TranslationItem[],
+    outputText: string,
+  ): TranslatedItem[] {
+    let result: { items: TranslatedItem[] };
+    try {
+      result = JSON.parse(outputText) as { items: TranslatedItem[] };
+    } catch {
+      throw new BadGatewayException({
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        message: 'OpenAI 응답을 해석할 수 없습니다.',
+      });
+    }
+
+    // 보낸 조각이 하나도 빠짐없이 번역돼 돌아왔는지 확인
+    const translated = new Map(
+      result.items.map((item) => [item.id, item.textEn.trim()]),
+    );
+    const missing = items.filter((item) => !translated.get(item.id));
+    if (missing.length > 0) {
+      throw new BadGatewayException({
+        code: 'TRANSLATION_INCOMPLETE',
+        message: `번역되지 않은 항목이 있습니다: ${missing.map((item) => item.id).join(', ')}`,
+      });
+    }
+    return items.map((item) => ({
+      id: item.id,
+      textEn: translated.get(item.id) ?? '',
+    }));
+  }
+}
