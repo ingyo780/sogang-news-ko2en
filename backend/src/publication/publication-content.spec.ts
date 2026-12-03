@@ -86,6 +86,34 @@ describe('publication content contract', () => {
     expect(publicationSnapshot(source).images[0].caption).toBeNull();
   });
 
+  it('links a paragraph whose whole text was a link in the original', () => {
+    const source = article();
+    source.contentBlocks[4] = {
+      id: 'last',
+      type: 'paragraph',
+      textKo: '유출항목 확인 바로가기↗',
+      textEn: 'Check what data was exposed ↗',
+      href: 'https://pnotice.sogang.ac.kr/',
+    };
+    const snapshot = publicationSnapshot(source);
+    const html = renderPublication(snapshot, {
+      [imageId]: {
+        id: 77,
+        url: 'http://localhost:8080/wp-content/uploads/test.png',
+      },
+    });
+    expect(html).toContain(
+      '<p><a href="https://pnotice.sogang.ac.kr/" rel="noopener noreferrer">Check what data was exposed ↗</a></p>',
+    );
+    expect(snapshot.blocks[0]).not.toHaveProperty('href');
+    const unsafe = article();
+    unsafe.contentBlocks[4] = {
+      ...source.contentBlocks[4],
+      href: 'javascript:alert(1)',
+    } as ArticleContentBlock;
+    expect(() => publicationSnapshot(unsafe)).toThrow();
+  });
+
   it('rejects missing images, foreign storage paths and unsafe links', () => {
     const source = article();
     source.images = [];

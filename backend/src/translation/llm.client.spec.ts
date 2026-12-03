@@ -32,6 +32,22 @@ function respond(value: unknown) {
 beforeEach(() => request.mockReset());
 
 describe('translation response validation', () => {
+  it('includes editor guidance while keeping the structured output contract', async () => {
+    respond({
+      items: [
+        { id: 'title', textEn: 'Title' },
+        { id: 'body', textEn: 'Body' },
+      ],
+    });
+    await client().translate(items, [], 'Use short sentences.');
+    expect(request.mock.calls[0][0].instructions).toContain(
+      'Use short sentences.',
+    );
+    expect(request.mock.calls[0][0].instructions).toContain(
+      'Keep names, numbers, dates and titles accurate.',
+    );
+    expect(request.mock.calls[0][0].text.format.strict).toBe(true);
+  });
   it('exposes configuration without exposing the API key', () => {
     expect(client('private-test-key').configuration()).toEqual({
       configured: true,

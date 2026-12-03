@@ -26,6 +26,11 @@ const articleSelect = {
   publishedAt: true,
   createdAt: true,
   updatedAt: true,
+  contentVersion: true,
+  reviewedVersion: true,
+  reviewedAt: true,
+  translationInstructions: true,
+  reviewChecks: true,
   images: {
     orderBy: { position: 'asc' },
     select: {
@@ -67,6 +72,15 @@ function toArticle(
     updatedAt: record.updatedAt.toISOString(),
     status: record.status,
     publishedUrl: record.publishedUrl,
+    contentVersion: record.contentVersion,
+    reviewedVersion: record.reviewedVersion,
+    reviewedAt: record.reviewedAt?.toISOString() ?? null,
+    translationInstructions: record.translationInstructions,
+    reviewChecks: Array.isArray(record.reviewChecks)
+      ? record.reviewChecks.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : [],
   };
 }
 
@@ -91,6 +105,10 @@ function toSummary(
     updatedAt: article.updatedAt,
     status: article.status,
     publishedUrl: article.publishedUrl,
+    contentVersion: article.contentVersion,
+    reviewedVersion: article.reviewedVersion,
+    reviewedAt: article.reviewedAt,
+    translationInstructions: article.translationInstructions,
     titleKo: titles.map((block) => block.textKo).join('\n'),
     titleEn: titles.every((block) => block.textEn !== null)
       ? titles.map((block) => block.textEn).join('\n')
@@ -185,7 +203,10 @@ export class ArticlesService {
 
   async findAll(query: ListArticlesDto) {
     const rows = await this.prisma.article.findMany({
-      where: query.after ? { id: { gt: query.after } } : undefined,
+      where: {
+        ...(query.after ? { id: { gt: query.after } } : {}),
+        ...(query.status ? { status: query.status } : {}),
+      },
       orderBy: { id: 'asc' },
       take: query.limit + 1,
       select: articleSelect,

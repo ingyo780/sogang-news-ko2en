@@ -1,4 +1,10 @@
-import type { Article, ArticleContentBlock, ArticleSummary } from "../types";
+import type {
+  Article,
+  ArticleContentBlock,
+  ArticleStatus,
+  ArticleSummary,
+  Publication,
+} from "../types";
 
 export interface TranslationConfiguration {
   configured: boolean;
@@ -47,6 +53,10 @@ export function summarizeArticle(article: Article): ArticleSummary {
     updatedAt: article.updatedAt,
     status: article.status,
     publishedUrl: article.publishedUrl,
+    contentVersion: article.contentVersion,
+    reviewedVersion: article.reviewedVersion,
+    reviewedAt: article.reviewedAt,
+    translationInstructions: article.translationInstructions,
     titleKo: titles.map((block) => block.textKo).join("\n") || "제목 없는 기사",
     titleEn:
       titles.length && titles.every((block) => block.textEn !== null)
@@ -60,9 +70,21 @@ export function summarizeArticle(article: Article): ArticleSummary {
   };
 }
 
-export async function getArticles(): Promise<ArticleSummary[]> {
-  return (await request<{ items: ArticleSummary[] }>("/api/articles?limit=100"))
-    .items;
+export async function getArticles(
+  status?: ArticleStatus,
+): Promise<ArticleSummary[]> {
+  const items: ArticleSummary[] = [];
+  let after: string | null = null;
+  do {
+    const query = new URLSearchParams({ limit: "100" });
+    if (status) query.set("status", status);
+    if (after) query.set("after", after);
+    const page: { items: ArticleSummary[]; nextCursor: string | null } =
+      await request(`/api/articles?${query}`);
+    items.push(...page.items);
+    after = page.nextCursor;
+  } while (after);
+  return items;
 }
 export function getArticle(id: string): Promise<Article> {
   return request(`/api/articles/${encodeURIComponent(id)}`);
@@ -79,8 +101,56 @@ export async function collectArticle(url: string): Promise<ArticleSummary> {
 export function getTranslationConfiguration(): Promise<TranslationConfiguration> {
   return request("/api/translation/config");
 }
-export function translateArticle(id: string): Promise<Article> {
+export function translateArticle(
+  id: string,
+  input: { instructions?: string; expectedUpdatedAt?: string } = {},
+): Promise<Article> {
   return request(`/api/articles/${encodeURIComponent(id)}/translate`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
+}
+
+export interface ReviewEdits {
+  blocks: { id: string; textEn: string }[];
+  captions: { imageId: string; captionEn: string }[];
+  reviewChecks?: string[];
+}
+
+export function saveReviewDraft(
+  article: Article,
+  edits: ReviewEdits,
+): Promise<Article> {
+  return request(`/api/articles/${encodeURIComponent(article.id)}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedUpdatedAt: article.updatedAt, ...edits }),
+  });
+}
+
+export function approveArticle(
+  article: Article,
+  edits?: ReviewEdits,
+): Promise<Article> {
+  return request(`/api/articles/${encodeURIComponent(article.id)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedUpdatedAt: article.updatedAt, ...edits }),
+  });
+}
+
+export function publishArticle(id: string): Promise<Publication> {
+  return request(`/api/articles/${encodeURIComponent(id)}/publish`, {
+    method: "POST",
+  });
+}
+export function getPublication(id: string): Promise<Publication> {
+  return request(`/api/articles/${encodeURIComponent(id)}/publication`);
+}
+export function reconcilePublication(id: string): Promise<Publication> {
+  return request(
+    `/api/articles/${encodeURIComponent(id)}/publication/reconcile`,
+    { method: "POST" },
+  );
 }

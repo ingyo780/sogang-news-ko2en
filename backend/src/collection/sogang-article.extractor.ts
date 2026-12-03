@@ -28,6 +28,7 @@ interface TextSegment {
   centered: boolean;
   bold: boolean;
   fontSize: number;
+  href: string | null; // 문단 글자 전체가 한 링크 안에 있을 때만 그 주소
 }
 type Segment = TextSegment | { type: 'image'; image: ExtractedImage };
 interface Context {
@@ -133,31 +134,39 @@ export class SogangArticleExtractor {
           '표·동영상이 포함된 기사는 현재 자동 수집을 지원하지 않습니다.',
       });
     $('script, style, noscript').remove();
-    if ($('a').filter((_, node) => $(node).find('img').length === 0).length)
-      warnings.push('TEXT_LINKS_FLATTENED');
     const segments: Segment[] = [];
     let text = '';
     let centered = true;
     let bold = true;
     let fontSize = 0;
+    // 아직 글자 없음: undefined, 글자가 모두 같은 링크 안: 그 주소, 섞임: null
+    let linkHref: string | null | undefined;
+    let hasLinkedText = false;
     const flush = () => {
       const cleaned = text
         .replace(/\u00a0/gu, ' ')
         .replace(/[ \t]+\n/gu, '\n')
         .replace(/\n[ \t]+/gu, '\n')
         .trim();
-      if (cleaned)
+      if (cleaned) {
+        const href = linkHref ?? null;
+        // 문장 중간 링크는 아직 보존하지 못하므로 경고만 남긴다
+        if (hasLinkedText && !href) warnings.push('TEXT_LINKS_FLATTENED');
         segments.push({
           type: 'text',
           text: cleaned,
           centered,
           bold,
           fontSize,
+          href,
         });
+      }
       text = '';
       centered = true;
       bold = true;
       fontSize = 0;
+      linkHref = undefined;
+      hasLinkedText = false;
     };
     const blockTags = new Set([
       'p',
@@ -182,6 +191,11 @@ export class SogangArticleExtractor {
           centered &&= parent.centered;
           bold &&= parent.bold;
           fontSize = Math.max(fontSize, parent.fontSize);
+          if (parent.href) hasLinkedText = true;
+          linkHref =
+            linkHref === undefined || linkHref === parent.href
+              ? parent.href
+              : null;
         }
         return;
       }
@@ -322,6 +336,7 @@ export class SogangArticleExtractor {
         type: subtitle ? 'subtitle' : 'paragraph',
         textKo: segment.text,
         textEn: null,
+        ...(segment.href ? { href: segment.href } : {}),
       });
     }
     if (

@@ -16,6 +16,11 @@ function setup() {
     authorName: null,
     publishedAt: null,
     publishedUrl: null,
+    contentVersion: 0,
+    reviewedVersion: null,
+    reviewedAt: null,
+    translationInstructions: null,
+    reviewChecks: [],
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
     contentBlocks: [
@@ -110,6 +115,49 @@ describe('article translation lifecycle', () => {
       response: { code: 'ARTICLE_NOT_TRANSLATABLE' },
     });
     expect(llm.translate).not.toHaveBeenCalled();
+  });
+  it('passes editor guidance and records a new unapproved version', async () => {
+    const { service, article, prisma, llm } = setup();
+    await service.translateArticle(article.id, {
+      instructions: '  Use short sentences.  ',
+      expectedUpdatedAt: article.updatedAt,
+    });
+    expect(llm.translate.mock.calls[0][2]).toBe('Use short sentences.');
+    expect(prisma.article.updateMany.mock.calls[1][0].data).toMatchObject({
+      contentVersion: { increment: 1 },
+      reviewedVersion: null,
+      reviewedAt: null,
+      translationInstructions: 'Use short sentences.',
+      status: 'IN_REVIEW',
+      reviewChecks: [],
+    });
+  });
+  it('rejects stale retranslation requests before changing state or calling the model', async () => {
+    const { service, article, prisma, llm } = setup();
+    await expect(
+      service.translateArticle(article.id, {
+        expectedUpdatedAt: '2020-01-01T00:00:00Z',
+      }),
+    ).rejects.toMatchObject({ response: { code: 'ARTICLE_CHANGED' } });
+    expect(llm.translate).not.toHaveBeenCalled();
+    expect(prisma.article.updateMany).not.toHaveBeenCalled();
+  });
+  it('retains the previous complete translation and captions after a failed retranslation', async () => {
+    const { service, article, llm, prisma } = setup();
+    article.status = 'IN_REVIEW';
+    article.contentBlocks = article.contentBlocks.map((block) =>
+      block.type === 'image' ? block : { ...block, textEn: 'Previous English' },
+    );
+    article.images[0].captionEn = 'Previous caption';
+    llm.translate.mockRejectedValueOnce(new BadGatewayException('API failed'));
+    await expect(
+      service.translateArticle(article.id, { instructions: 'Try again' }),
+    ).rejects.toThrow();
+    expect(prisma.articleImage.update).not.toHaveBeenCalled();
+    expect(prisma.article.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: { status: 'TRANSLATION_FAILED' } }),
+    );
+    expect(article.images[0].captionEn).toBe('Previous caption');
   });
   it('checks credentials before changing article state', async () => {
     const { service, article, llm, prisma } = setup();

@@ -6,6 +6,7 @@ export type ArticleContentBlock =
       type: 'title' | 'subtitle' | 'paragraph';
       textKo: string;
       textEn: string | null;
+      href?: string; // 문단 글자 전체가 한 링크일 때만 있음
     }
   | { type: 'image'; imageId: string };
 
@@ -29,11 +30,16 @@ export interface ArticleResponse {
   updatedAt: string;
   status: ArticleStatus;
   publishedUrl: string | null;
+  contentVersion: number;
+  reviewedVersion: number | null;
+  reviewedAt: string | null;
+  translationInstructions: string | null;
+  reviewChecks: string[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images'
+  'contentBlocks' | 'images' | 'reviewChecks'
 > & {
   titleKo: string;
   titleEn: string | null;

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { LlmClient } from './llm.client.js';
 import type { GlossaryEntry, TranslationItem } from './llm.client.js';
 import { ORG_UNITS } from './org-units.js';
+import type { TranslateArticleDto } from './dto/translate-article.dto.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -43,10 +44,26 @@ export class TranslationService {
     private readonly llm: LlmClient,
   ) {}
 
-  async translateArticle(id: string): Promise<ArticleResponse> {
+  async translateArticle(
+    id: string,
+    input: TranslateArticleDto = {},
+  ): Promise<ArticleResponse> {
     const article = await this.articles.findOne(id); // 없으면 404
+    if (
+      input.expectedUpdatedAt &&
+      new Date(input.expectedUpdatedAt).getTime() !==
+        new Date(article.updatedAt).getTime()
+    ) {
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message:
+          '기사 내용이 변경되었습니다. 최신 결과를 불러와 다시 번역해 주세요.',
+      });
+    }
     this.llm.assertConfigured();
-    const sourceVersion = new Date(article.updatedAt);
+    const sourceVersion = new Date(
+      input.expectedUpdatedAt ?? article.updatedAt,
+    );
     const startedAt = new Date(
       Math.max(Date.now(), sourceVersion.getTime() + 1),
     );
@@ -82,7 +99,11 @@ export class TranslationService {
 
     // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
     try {
-      const result = await this.llm.translate(items, glossary);
+      const result = await this.llm.translate(
+        items,
+        glossary,
+        input.instructions?.trim() ?? '',
+      );
       const translated = new Map(result.map((item) => [item.id, item.textEn]));
       const contentBlocks = article.contentBlocks.map((block) =>
         block.type === 'image'
@@ -92,7 +113,15 @@ export class TranslationService {
       await this.prisma.$transaction(async (tx) => {
         const saved = await tx.article.updateMany({
           where: { id, status: 'TRANSLATING', updatedAt: startedAt },
-          data: { contentBlocks, status: 'IN_REVIEW' },
+          data: {
+            contentBlocks,
+            status: 'IN_REVIEW',
+            contentVersion: { increment: 1 },
+            reviewedVersion: null,
+            reviewedAt: null,
+            reviewChecks: [],
+            translationInstructions: input.instructions?.trim() || null,
+          },
         });
         if (!saved.count)
           throw new ConflictException({

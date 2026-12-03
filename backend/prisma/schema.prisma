@@ -25,17 +25,24 @@ enum ArticleStatus {
 }
 
 model Article {
-  id            String         @id @default(uuid()) @db.Uuid
-  sourceUrl     String         @unique @db.VarChar(2048)
-  contentBlocks Json
-  authorName    String?        @db.VarChar(200)
-  status        ArticleStatus  @default(COLLECTED)
-  publishedUrl  String?        @db.VarChar(2048)
-  publishedAt   DateTime?      @db.Timestamptz(3)
-  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
-  images        ArticleImage[]
-  publication   Publication?
+  id                      String         @id @default(uuid()) @db.Uuid
+  sourceUrl               String         @unique @db.VarChar(2048)
+  contentBlocks           Json
+  authorName              String?        @db.VarChar(200)
+  status                  ArticleStatus  @default(COLLECTED)
+  publishedUrl            String?        @db.VarChar(2048)
+  publishedAt             DateTime?      @db.Timestamptz(3)
+  createdAt               DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime       @updatedAt @db.Timestamptz(3)
+  contentVersion          Int            @default(0)
+  reviewedVersion         Int?
+  reviewedAt              DateTime?      @db.Timestamptz(3)
+  translationInstructions String?
+  reviewChecks            Json           @default("[]")
+  images                  ArticleImage[]
+  publication             Publication?
+
+  @@index([status, id])
 }
 
 enum PublicationState {
@@ -47,25 +54,25 @@ enum PublicationState {
 }
 
 model Publication {
-  articleId       String           @id @db.Uuid
-  article         Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
-  targetUrl       String           @db.VarChar(2048)
-  state           PublicationState @default(QUEUED)
-  phase           String           @default("QUEUED") @db.VarChar(30)
-  snapshot        Json
-  snapshotHash    String           @db.VarChar(64)
-  postId          Int?
-  media           Json             @default("{}")
-  pendingImageId  String?          @db.VarChar(100)
-  owner           String?          @db.Uuid
-  leaseUntil      DateTime?        @db.Timestamptz(3)
-  attempts        Int              @default(0)
-  errorCode       String?          @db.VarChar(100)
-  errorMessage    String?          @db.VarChar(500)
-  publishedUrl    String?          @db.VarChar(2048)
-  publishedAt     DateTime?        @db.Timestamptz(3)
-  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  articleId      String           @id @db.Uuid
+  article        Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  targetUrl      String           @db.VarChar(2048)
+  state          PublicationState @default(QUEUED)
+  phase          String           @default("QUEUED") @db.VarChar(30)
+  snapshot       Json
+  snapshotHash   String           @db.VarChar(64)
+  postId         Int?
+  media          Json             @default("{}")
+  pendingImageId String?          @db.VarChar(100)
+  owner          String?          @db.Uuid
+  leaseUntil     DateTime?        @db.Timestamptz(3)
+  attempts       Int              @default(0)
+  errorCode      String?          @db.VarChar(100)
+  errorMessage   String?          @db.VarChar(500)
+  publishedUrl   String?          @db.VarChar(2048)
+  publishedAt    DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
 
   @@index([state, createdAt])
 }

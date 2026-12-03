@@ -18,7 +18,7 @@ OPENAI_MODEL=gpt-6.2-sol
 | API | 응답 |
 | --- | --- |
 | `GET /api/translation/config` | `{ configured, model }`. 키 값은 포함하지 않음 |
-| `POST /api/articles/:id/translate` | 번역 결과가 저장된 기사. 본문 불필요 |
+| `POST /api/articles/:id/translate` | 번역 결과가 저장된 기사. 선택적으로 `{ instructions, expectedUpdatedAt }` 전달 |
 | `GET /api/articles/:id` | 저장된 원문·영문·캡션 조회 |
 
 성공하면 텍스트 블록의 `textEn`, 이미지의 `captionEn`을 하나의 트랜잭션으로 저장하고 상태를 `IN_REVIEW`로 변경합니다. 원문·블록 순서·ID·이미지 연결·원문 등록일은 유지합니다. 게시 승인이나 공개는 자동으로 실행하지 않습니다.

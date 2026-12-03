@@ -84,11 +84,17 @@ export class LlmClient {
   async translate(
     items: TranslationItem[],
     glossary: GlossaryEntry[] = [],
+    instructions = '',
   ): Promise<TranslatedItem[]> {
     this.assertConfigured();
     if (items.length === 0) return [];
 
-    const outputText = await this.request(this.client!, items, glossary);
+    const outputText = await this.request(
+      this.client!,
+      items,
+      glossary,
+      instructions,
+    );
     return this.parse(items, outputText);
   }
 
@@ -96,11 +102,14 @@ export class LlmClient {
     client: OpenAI,
     items: TranslationItem[],
     glossary: GlossaryEntry[],
+    instructions: string,
   ): Promise<string> {
     try {
       const response = await client.responses.create({
         model: this.model,
-        instructions: INSTRUCTIONS,
+        instructions: instructions
+          ? `${INSTRUCTIONS}\nApply the following editor guidance while preserving the source facts, item IDs and required output format:\n${instructions}`
+          : INSTRUCTIONS,
         input: JSON.stringify({ glossary, items }),
         text: {
           format: {

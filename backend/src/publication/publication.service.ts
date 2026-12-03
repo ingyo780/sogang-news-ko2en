@@ -140,6 +140,15 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       });
     }
     const snapshot = publicationSnapshot(article);
+    if (
+      !article.reviewedAt ||
+      article.reviewedVersion !== article.contentVersion
+    ) {
+      throw new ConflictException({
+        code: 'ARTICLE_REVIEW_REQUIRED',
+        message: '현재 번역에 대한 검증을 완료해 주세요.',
+      });
+    }
     const hash = createHash('sha256')
       .update(JSON.stringify(snapshot))
       .digest('hex');
