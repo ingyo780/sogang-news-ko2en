@@ -5,7 +5,9 @@ import type {
   ArticleSummary,
   Publication,
   CollectedArticle,
+  CollectionHistoryItem,
 } from "../types";
+import { ApiError } from "../utils/apiError.ts";
 
 export interface TranslationConfiguration {
   configured: boolean;
@@ -17,7 +19,10 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.");
+    throw new ApiError(
+      "NETWORK_ERROR",
+      "서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.",
+    );
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -25,15 +30,26 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       body && typeof body === "object" && "message" in body
         ? body.message
         : null;
-    throw new Error(
+    throw new ApiError(
+      body &&
+        typeof body === "object" &&
+        "code" in body &&
+        typeof body.code === "string"
+        ? body.code
+        : "HTTP_ERROR",
       typeof message === "string"
         ? message
         : Array.isArray(message)
           ? message.filter((item) => typeof item === "string").join(" ")
           : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+      response.status,
     );
   }
-  if (body === null) throw new Error("서버 응답 형식이 올바르지 않습니다.");
+  if (body === null)
+    throw new ApiError(
+      "RESPONSE_INVALID",
+      "서버 응답 형식이 올바르지 않습니다.",
+    );
   return body as T;
 }
 
@@ -89,6 +105,35 @@ export async function getArticles(
 }
 export function getArticle(id: string): Promise<Article> {
   return request(`/api/articles/${encodeURIComponent(id)}`);
+}
+export function getCollectionHistory(
+  query: {
+    q?: string;
+    status?: ArticleStatus;
+    after?: string;
+    limit?: number;
+  } = {},
+): Promise<{ items: CollectionHistoryItem[]; nextCursor: string | null }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query))
+    if (value) params.set(key, String(value));
+  return request(`/api/collection/history?${params}`);
+}
+export function updateSourceDate(
+  article: Article,
+  publishedAt: string,
+): Promise<Article> {
+  return request(
+    `/api/articles/${encodeURIComponent(article.id)}/source-date`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        publishedAt,
+        expectedUpdatedAt: article.updatedAt,
+      }),
+    },
+  );
 }
 export async function collectArticle(url: string): Promise<CollectedArticle> {
   const result = await request<

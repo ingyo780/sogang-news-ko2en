@@ -41,6 +41,7 @@ model Article {
   reviewIssues            Json           @default("[]")
   images                  ArticleImage[]
   publication             Publication?
+  collectionHistory       CollectionHistory?
 
   @@index([status, id])
 }
@@ -51,6 +52,23 @@ enum PublicationState {
   PUBLISHED
   FAILED
   UNKNOWN
+}
+
+enum CollectionOrigin {
+  EXTRACTED
+  DATABASE
+  LEGACY
+}
+
+model CollectionHistory {
+  articleId        String           @id @db.Uuid
+  article          Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  titleKo          String
+  firstCollectedAt DateTime         @default(now()) @db.Timestamptz(3)
+  lastCollectedAt  DateTime         @default(now()) @db.Timestamptz(3)
+  origin           CollectionOrigin @default(EXTRACTED)
+
+  @@index([lastCollectedAt, articleId])
 }
 
 model Publication {
@@ -71,6 +89,7 @@ model Publication {
   errorMessage   String?          @db.VarChar(500)
   publishedUrl   String?          @db.VarChar(2048)
   publishedAt    DateTime?        @db.Timestamptz(3)
+  completedAt    DateTime?        @db.Timestamptz(3)
   createdAt      DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
 

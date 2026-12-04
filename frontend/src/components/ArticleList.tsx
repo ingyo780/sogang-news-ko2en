@@ -58,7 +58,7 @@ export default function ArticleList({
   return (
     <>
       <h3>
-        수집 결과{" "}
+        현재 작업 목록{" "}
         <span className="hint">
           {articles.length}건 · 선택{" "}
           {

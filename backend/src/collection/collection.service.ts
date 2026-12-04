@@ -18,6 +18,7 @@ import { ImageStorageService } from './image-storage.service.js';
 import { normalizeArticleUrl } from './sogang-url.js';
 import type { CollectionResult } from './collection.types.js';
 import type { StoredArticleFiles } from './image-storage.service.js';
+import { CollectionHistoryService } from './collection-history.service.js';
 
 @Injectable()
 export class CollectionService {
@@ -29,6 +30,7 @@ export class CollectionService {
     private readonly source: SourceClient,
     private readonly extractor: SogangArticleExtractor,
     private readonly storage: ImageStorageService,
+    private readonly history: CollectionHistoryService,
   ) {}
 
   async collect(inputUrl: string): Promise<CollectionResult> {
@@ -43,7 +45,18 @@ export class CollectionService {
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
-    const task = this.collectOne(url);
+    const task = this.collectOne(url).then(async (result) => {
+      try {
+        await this.history.record(result.article, result.created);
+      } catch {
+        throw new ServiceUnavailableException({
+          code: 'COLLECTION_HISTORY_SAVE_FAILED',
+          message:
+            '기사는 저장되어 있으나 수집 이력 갱신을 확인하지 못했습니다. 같은 URL로 다시 조회해 주세요.',
+        });
+      }
+      return result;
+    });
     this.inFlight.set(url, task);
     try {
       return await task;

@@ -15,6 +15,8 @@ import type {
   ArticleSummaryResponse,
 } from './article.types.js';
 import { isContentBlocks } from './validation/content-blocks.validator.js';
+import type { UpdateSourceDateDto } from './dto/update-source-date.dto.js';
+import { sourcePublicationDate } from '../publication/publication-content.js';
 import {
   articleSegments,
   readArticleReview,
@@ -172,6 +174,16 @@ export class ArticlesService {
           authorName: input.authorName,
           publishedAt:
             input.publishedAt === null ? null : new Date(input.publishedAt),
+          collectionHistory: {
+            create: {
+              titleKo:
+                input.contentBlocks
+                  .flatMap((block) =>
+                    block.type === 'title' ? [block.textKo] : [],
+                  )
+                  .join('\n') || '제목 없는 기사',
+            },
+          },
           images: {
             create: input.images.map((image, position) => ({
               id: image.id,
@@ -224,6 +236,96 @@ export class ArticlesService {
       .slice(0, query.limit)
       .map((row) => toSummary(row, this.publicBaseUrl));
     return { items, nextCursor: hasMore ? items.at(-1)!.id : null };
+  }
+
+  async summariesByIds(ids: string[]): Promise<ArticleSummaryResponse[]> {
+    const rows = await this.prisma.article.findMany({
+      where: { id: { in: ids } },
+      select: articleSelect,
+    });
+    return rows.map((row) => toSummary(row, this.publicBaseUrl));
+  }
+
+  async updateSourceDate(
+    id: string,
+    input: UpdateSourceDateDto,
+  ): Promise<ArticleResponse> {
+    sourcePublicationDate({
+      sourceRegisteredAt: input.publishedAt,
+    });
+    const article = await this.findOne(id);
+    if (Date.parse(article.updatedAt) !== Date.parse(input.expectedUpdatedAt))
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message: '기사가 변경되었습니다. 최신 내용을 확인해 주세요.',
+      });
+    if (
+      ![
+        'COLLECTED',
+        'IN_REVIEW',
+        'NEEDS_CONFIRMATION',
+        'TRANSLATION_FAILED',
+        'APPROVED',
+        'UPLOAD_FAILED',
+      ].includes(article.status)
+    )
+      throw new ConflictException({
+        code: 'ARTICLE_NOT_REVIEWABLE',
+        message: '현재 상태에서는 원문 게시일을 수정할 수 없습니다.',
+      });
+    const previous = await this.prisma.publication.findUnique({
+      where: { articleId: id },
+    });
+    if (
+      previous &&
+      !(
+        previous.state === 'FAILED' &&
+        previous.phase === 'QUEUED' &&
+        !previous.postId &&
+        !previous.pendingImageId &&
+        Object.keys(previous.media as object).length === 0
+      )
+    )
+      throw new ConflictException({
+        code: 'PUBLICATION_CONTENT_CHANGED',
+        message:
+          '이미 게시 작업이 시작된 기사입니다. 게시 결과를 먼저 확인해 주세요.',
+      });
+    if (
+      article.publishedAt &&
+      Date.parse(article.publishedAt) === Date.parse(input.publishedAt)
+    )
+      return article;
+    const hasEnglish = article.contentBlocks.some(
+      (block) => block.type !== 'image' && block.textEn?.trim(),
+    );
+    const saved = await this.prisma.article.updateMany({
+      where: {
+        id,
+        status: article.status,
+        updatedAt: new Date(input.expectedUpdatedAt),
+      },
+      data: {
+        publishedAt: new Date(input.publishedAt),
+        contentVersion: { increment: 1 },
+        reviewedVersion: null,
+        reviewedAt: null,
+        status: article.reviewIssues.some((issue) => !issue.resolved)
+          ? 'NEEDS_CONFIRMATION'
+          : hasEnglish
+            ? 'IN_REVIEW'
+            : 'COLLECTED',
+        updatedAt: new Date(
+          Math.max(Date.now(), Date.parse(article.updatedAt) + 1),
+        ),
+      },
+    });
+    if (!saved.count)
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message: '기사가 변경되었습니다. 최신 내용을 확인해 주세요.',
+      });
+    return this.findOne(id);
   }
 
   async findOne(id: string): Promise<ArticleResponse> {

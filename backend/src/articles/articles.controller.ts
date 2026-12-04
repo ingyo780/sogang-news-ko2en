@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { UpdateSourceDateDto } from './dto/update-source-date.dto.js';
 import { ArticlesService } from './articles.service.js';
 import { CreateArticleDto } from './dto/create-article.dto.js';
 import { ListArticlesDto } from './dto/list-articles.dto.js';
@@ -20,5 +30,13 @@ export class ArticlesController {
   @Get(':id')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.articles.findOne(id);
+  }
+
+  @Patch(':id/source-date')
+  updateSourceDate(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: UpdateSourceDateDto,
+  ) {
+    return this.articles.updateSourceDate(id, input);
   }
 }

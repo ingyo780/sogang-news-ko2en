@@ -9,12 +9,17 @@ import {
   publishArticle,
   saveReviewDraft,
   translateArticle,
+  updateSourceDate,
 } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
 import type { Article, ReviewEntity } from "../types";
 import ArticlePreview from "../components/ArticlePreview";
 import WorkspaceDialog from "../components/WorkspaceDialog";
 import ReviewIssueCard from "../components/ReviewIssueCard";
+import ErrorNotice from "../components/ErrorNotice";
+import SourceDateDialog from "../components/SourceDateDialog";
+import { ApiError, asApiError } from "../utils/apiError";
+import type { ErrorContext } from "../utils/errorGuides";
 import {
   articleTitle,
   createDraft,
@@ -87,7 +92,30 @@ function TranslationWorkspace({
   const [config, setConfig] = useState<TranslationConfiguration | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApiError | string>("");
+  const [publicationErrors, setPublicationErrors] = useState<
+    { id: string; title: string; error: ApiError }[]
+  >([]);
+  const [sourceDateOpen, setSourceDateOpen] = useState(false);
+  const [errorContext, setErrorContext] = useState<ErrorContext>("review");
+  const [conflict, setConflict] = useState<Article | null>(null);
+  const [backup, setBackup] = useState<{
+    articleId: string;
+    text: string;
+  } | null>(() => {
+    try {
+      const value = JSON.parse(
+        localStorage.getItem("sogang.review-backup.v1") ?? "null",
+      );
+      return typeof value?.articleId === "string" &&
+        typeof value?.text === "string"
+        ? value
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  const [backupOpen, setBackupOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [activeKey, setActiveKey] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -204,7 +232,12 @@ function TranslationWorkspace({
             if (active) updateArticle(translated);
           } catch (error) {
             if (active)
-              setError(`${articleTitle(article)}: ${messageOf(error)}`);
+              setError(
+                new ApiError(
+                  asApiError(error).code,
+                  `${articleTitle(article)}: ${messageOf(error)}`,
+                ),
+              );
             const latest = await getArticle(article.id).catch(() => null);
             if (active && latest) updateArticle(latest);
           }
@@ -214,7 +247,7 @@ function TranslationWorkspace({
             "번역이 끝났습니다. 원문과 영문을 대조하고 영문 문단 아래의 확인 필요 항목을 검토해 주세요.",
           );
       } catch (error) {
-        if (active) setError(messageOf(error));
+        if (active) setError(asApiError(error));
       } finally {
         if (active) {
           setLoading(false);
@@ -430,10 +463,11 @@ function TranslationWorkspace({
         "연결된 명칭을 함께 수정했습니다. 수정된 항목을 확인해 주세요.",
       );
     } catch (error) {
-      setError(messageOf(error));
+      setError(asApiError(error));
     }
   }
   async function save(approve: boolean) {
+    setErrorContext("review");
     if (!article || !draft || running.current) return;
     running.current = true;
     setBusyLabel(approve ? "검사 완료 처리 중" : "임시저장 중");
@@ -450,13 +484,14 @@ function TranslationWorkspace({
           : "수정 내용과 확인 완료 체크를 임시저장했습니다. 다시 열어 이어서 작업할 수 있습니다.",
       );
     } catch (error) {
-      setError(messageOf(error));
+      setError(asApiError(error));
     } finally {
       running.current = false;
       setBusyLabel("");
     }
   }
   async function retranslate() {
+    setErrorContext("translation");
     if (!article || !draft || running.current || !config?.configured) return;
     running.current = true;
     setBusyLabel("번역 중");
@@ -481,7 +516,7 @@ function TranslationWorkspace({
         "번역이 완료되었습니다. 새 번역의 확인 필요 항목을 다시 검토해 주세요.",
       );
     } catch (error) {
-      setError(messageOf(error));
+      setError(asApiError(error));
       const latest = await getArticle(source.id).catch(() => null);
       if (latest) updateArticle(latest);
     } finally {
@@ -490,20 +525,26 @@ function TranslationWorkspace({
     }
   }
   async function publish() {
+    setErrorContext("publication");
     if (running.current || !publishTargets.length) return;
     if (!confirmPublish(publishTargets.map(articleTitle))) return;
     running.current = true;
     setBusyLabel("게시 요청 중");
     setError("");
+    setPublicationErrors([]);
     setNotice("");
     let succeeded = 0;
-    const failures: string[] = [];
+    const failures: typeof publicationErrors = [];
     for (const target of publishTargets) {
       try {
         await publishArticle(target.id);
         succeeded++;
       } catch (error) {
-        failures.push(`${articleTitle(target)}: ${messageOf(error)}`);
+        failures.push({
+          id: target.id,
+          title: articleTitle(target),
+          error: asApiError(error),
+        });
       }
       const latest = await getArticle(target.id).catch(() => null);
       if (latest) updateArticle(latest);
@@ -511,7 +552,7 @@ function TranslationWorkspace({
     setNotice(
       `게시 요청 ${succeeded}건 접수. 게시 현황 화면에서 기사별 결과를 확인할 수 있습니다.`,
     );
-    if (failures.length) setError(failures.join("\n"));
+    setPublicationErrors(failures);
     running.current = false;
     setBusyLabel("");
   }
@@ -557,7 +598,7 @@ function TranslationWorkspace({
       setEditor(null);
       setError("");
     } catch (error) {
-      setError(messageOf(error));
+      setError(asApiError(error));
     }
   }
 
@@ -583,6 +624,61 @@ function TranslationWorkspace({
   const editingEntity = draft?.entities.find(
     (entity) => entity.id === entityEditor?.id,
   );
+
+  async function refreshCurrent() {
+    if (!article || !draft || running.current) return;
+    try {
+      const latest = await getArticle(article.id);
+      const sameText = reviewItems(draftArticle(article, draft)).every(
+        (item) =>
+          reviewItems(latest).find((other) => other.key === item.key)?.en ===
+          item.en,
+      );
+      const sameChecks = latest.reviewIssues.every(
+        (issue) => issue.resolved === draft.resolved.includes(issue.id),
+      );
+      if (!dirty || (sameText && sameChecks)) {
+        acceptSaved(latest);
+        setError("");
+        setNotice("최신 저장 상태를 확인했습니다.");
+      } else if (latest.updatedAt === article.updatedAt) {
+        setError("");
+        setNotice(
+          "저장된 기사는 변경되지 않았습니다. 현재 초안을 이어서 검토하세요.",
+        );
+      } else setConflict(latest);
+    } catch (error) {
+      setError(asApiError(error));
+    }
+  }
+  async function saveSourceDate(date: string) {
+    if (!article || !draft || running.current) return;
+    running.current = true;
+    setBusyLabel("원문 게시일 저장 중");
+    let source = article;
+    try {
+      if (dirty) {
+        source = await saveReviewDraft(source, reviewEdits(source, draft));
+        acceptSaved(source);
+      }
+      const saved = await updateSourceDate(source, date);
+      acceptSaved(saved);
+      setSourceDateOpen(false);
+      setError("");
+      setPublicationErrors((current) =>
+        current.filter((item) => item.id !== saved.id),
+      );
+      setNotice(
+        source.publishedAt &&
+          Date.parse(source.publishedAt) === Date.parse(date)
+          ? "원문 게시일이 동일하여 날짜를 변경하지 않았습니다."
+          : "원문 게시일을 저장했습니다. 검토 후 다시 검사 완료해 주세요.",
+      );
+    } finally {
+      running.current = false;
+      setBusyLabel("");
+    }
+  }
 
   return (
     <main className="translation-workspace">
@@ -625,9 +721,41 @@ function TranslationWorkspace({
         </div>
       </section>
       {error && (
-        <p className="error preserve-lines" role="alert">
-          {error}
-        </p>
+        <ErrorNotice
+          error={error}
+          context={errorContext}
+          articleId={article?.id}
+          onRefresh={refreshCurrent}
+          onReview={() => {
+            if (nextPendingKey) jump(nextPendingKey);
+            else setDialog("names");
+          }}
+          onSourceDate={() => setSourceDateOpen(true)}
+        />
+      )}
+      {!!publicationErrors.length && (
+        <ul className="publication-errors">
+          {publicationErrors.map((failure) => (
+            <li key={failure.id}>
+              <strong>{failure.title}</strong>
+              <ErrorNotice
+                error={failure.error}
+                context="publication"
+                articleId={failure.id}
+                onSourceDate={() => {
+                  switchArticle(failure.id);
+                  setSourceDateOpen(true);
+                }}
+                onReview={() => switchArticle(failure.id)}
+                onRefresh={() => {
+                  void getArticle(failure.id)
+                    .then(updateArticle)
+                    .catch((error) => setError(asApiError(error)));
+                }}
+              />
+            </li>
+          ))}
+        </ul>
       )}
       {notice && (
         <p className="toast" role="status">
@@ -653,6 +781,42 @@ function TranslationWorkspace({
             <a href={article.sourceUrl} target="_blank" rel="noreferrer">
               원문 기사
             </a>
+            <span className="hint">
+              원문 게시일:{" "}
+              {article.publishedAt
+                ? new Intl.DateTimeFormat("ko-KR", {
+                    timeZone: "Asia/Seoul",
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                  }).format(new Date(article.publishedAt))
+                : "확인 필요"}
+            </span>
+            <button
+              className="metadata-button"
+              disabled={
+                busy ||
+                ![
+                  "COLLECTED",
+                  "IN_REVIEW",
+                  "NEEDS_CONFIRMATION",
+                  "TRANSLATION_FAILED",
+                  "APPROVED",
+                  "UPLOAD_FAILED",
+                ].includes(article.status)
+              }
+              onClick={() => setSourceDateOpen(true)}
+            >
+              게시일 확인
+            </button>
+            {backup?.articleId === article.id && (
+              <button
+                className="metadata-button"
+                onClick={() => setBackupOpen(true)}
+              >
+                보관한 초안
+              </button>
+            )}
             {article.publishedUrl && (
               <a href={article.publishedUrl} target="_blank" rel="noreferrer">
                 게시된 기사 보기
@@ -1072,9 +1236,11 @@ function TranslationWorkspace({
             </p>
           )}
           {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
+            <ErrorNotice
+              error={error}
+              context="review"
+              articleId={article?.id}
+            />
           )}
           <div className="dialog-actions">
             <button onClick={() => setEditor(null)}>취소</button>
@@ -1134,9 +1300,11 @@ function TranslationWorkspace({
             ))}
           </ul>
           {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
+            <ErrorNotice
+              error={error}
+              context="review"
+              articleId={article?.id}
+            />
           )}
           <div className="dialog-actions">
             <button onClick={() => setEntityEditor(null)}>취소</button>
@@ -1284,9 +1452,12 @@ function TranslationWorkspace({
             유지하며 변경된 부분을 다시 검토합니다.
           </p>
           {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
+            <ErrorNotice
+              error={error}
+              context="translation"
+              articleId={article?.id}
+              onRefresh={refreshCurrent}
+            />
           )}
           <div className="dialog-actions">
             <button disabled={busy} onClick={() => setDialog(null)}>
@@ -1304,6 +1475,88 @@ function TranslationWorkspace({
               {busy ? "번역 중…" : "번역 실행"}
             </button>
           </div>
+        </WorkspaceDialog>
+      )}
+      {sourceDateOpen && article && (
+        <SourceDateDialog
+          article={article}
+          onClose={() => setSourceDateOpen(false)}
+          onSave={saveSourceDate}
+          onRefresh={refreshCurrent}
+        />
+      )}
+      {conflict && article && working && (
+        <WorkspaceDialog
+          title="최신 기사와 수정 초안 비교"
+          wide
+          onClose={() => setConflict(null)}
+        >
+          <p>
+            현재 초안과 서버의 최신 내용이 다릅니다. 초안을 보관한 뒤 최신
+            버전으로 전환할 수 있습니다.
+          </p>
+          <div className="conflict-columns">
+            <label>
+              현재 수정 초안
+              <textarea
+                readOnly
+                rows={12}
+                value={reviewItems(working)
+                  .map((item) => `${item.label}\n${item.en}`)
+                  .join("\n\n")}
+              />
+            </label>
+            <label>
+              서버의 최신 내용
+              <textarea
+                readOnly
+                rows={12}
+                value={reviewItems(conflict)
+                  .map((item) => `${item.label}\n${item.en}`)
+                  .join("\n\n")}
+              />
+            </label>
+          </div>
+          <div className="dialog-actions">
+            <button onClick={() => setConflict(null)}>초안으로 돌아가기</button>
+            <button
+              onClick={() => {
+                const value = {
+                  articleId: article.id,
+                  text: reviewItems(working)
+                    .map((item) => `${item.label}\n${item.en}`)
+                    .join("\n\n"),
+                };
+                setBackup(value);
+                try {
+                  localStorage.setItem(
+                    "sogang.review-backup.v1",
+                    JSON.stringify(value),
+                  );
+                } catch {
+                  setNotice(
+                    "초안은 이 화면에서 보관됩니다. 브라우저를 닫기 전에 복사하세요.",
+                  );
+                }
+                acceptSaved(conflict);
+                setConflict(null);
+                setError("");
+              }}
+            >
+              초안을 보관하고 최신 버전 열기
+            </button>
+          </div>
+        </WorkspaceDialog>
+      )}
+      {backupOpen && backup && (
+        <WorkspaceDialog
+          title="보관한 수정 초안"
+          onClose={() => setBackupOpen(false)}
+        >
+          <p>
+            충돌 당시 초안입니다. 필요한 문구를 복사해 최신 기사에 반영하세요.
+          </p>
+          <textarea readOnly rows={16} value={backup.text} />
         </WorkspaceDialog>
       )}
     </main>

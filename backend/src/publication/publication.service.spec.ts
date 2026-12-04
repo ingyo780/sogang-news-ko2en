@@ -11,7 +11,7 @@ function setup(enabled = true) {
   const snapshot: PublicationSnapshot = {
     title: 'English title',
     sourceUrl: 'https://www.sogang.ac.kr/ko/detail/123',
-    sourceRegisteredAt: null,
+    sourceRegisteredAt: '2026-11-20T15:30:00.000Z',
     blocks: [
       { type: 'image', imageId: 'one' },
       { type: 'image', imageId: 'two' },
@@ -86,6 +86,7 @@ function setup(enabled = true) {
       id: 100,
       link: 'http://localhost:8080/?p=100',
       status: fields.status,
+      date_gmt: '2026-11-20T15:30:00',
     })),
     findPost: vi.fn(async () => null),
   };
@@ -105,6 +106,49 @@ function setup(enabled = true) {
 }
 
 describe('publication retries', () => {
+  it('uses the original date and records completion separately', async () => {
+    const { service, job, wordpress } = setup();
+    wordpress.uploadImage.mockResolvedValue({
+      id: 1,
+      url: 'http://localhost:8080/image.png',
+    });
+    await service.tick();
+    expect(job.state).toBe('PUBLISHED');
+    expect(job.publishedAt).toEqual(new Date('2026-11-20T15:30:00Z'));
+    expect(job.completedAt!.getTime()).toBeGreaterThan(
+      job.publishedAt!.getTime(),
+    );
+    expect(wordpress.updatePost).toHaveBeenLastCalledWith(100, {
+      status: 'publish',
+      date_gmt: '2026-11-20T15:30:00',
+    });
+  });
+  it('blocks missing source dates before any remote resource is created', async () => {
+    const { service, job, wordpress } = setup();
+    (job.snapshot as unknown as PublicationSnapshot).sourceRegisteredAt = null;
+    await service.tick();
+    expect(job.state).toBe('FAILED');
+    expect(job.errorCode).toBe('SOURCE_PUBLICATION_DATE_MISSING');
+    expect(wordpress.createDraft).not.toHaveBeenCalled();
+  });
+  it('keeps a published post with the wrong date uncertain instead of claiming success', async () => {
+    const { service, job, wordpress } = setup();
+    wordpress.uploadImage.mockResolvedValue({
+      id: 1,
+      url: 'http://localhost:8080/image.png',
+    });
+    wordpress.updatePost.mockImplementation(async (_id, fields) => ({
+      id: 100,
+      link: 'http://localhost:8080/?p=100',
+      status: fields.status,
+      date_gmt: '2026-12-01T00:00:00',
+    }));
+    await service.tick();
+    expect(job.state).toBe('UNKNOWN');
+    expect(job.errorCode).toBe('WORDPRESS_DATE_MISMATCH');
+    await service.tick();
+    expect(wordpress.createDraft).toHaveBeenCalledTimes(1);
+  });
   it('reuses the draft and successfully uploaded images after a known partial failure', async () => {
     const { service, job, wordpress } = setup();
     wordpress.uploadImage
@@ -128,6 +172,7 @@ describe('publication retries', () => {
     expect(wordpress.uploadImage).toHaveBeenCalledTimes(3);
     expect(wordpress.updatePost).toHaveBeenLastCalledWith(100, {
       status: 'publish',
+      date_gmt: '2026-11-20T15:30:00',
     });
   });
 
