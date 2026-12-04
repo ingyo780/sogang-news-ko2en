@@ -17,4 +17,10 @@ update_option('posts_per_page', 10);
 update_option('timezone_string', 'Asia/Seoul');
 update_option('default_comment_status', 'closed');
 update_option('default_ping_status', 'closed');
+foreach (array('sogang-news' => 'Sogang News', 'sogang-people' => 'Sogang People', 'research-highlights' => 'Research Highlights') as $slug => $name) {
+    if (!get_term_by('slug', $slug, 'category')) {
+        $created = wp_insert_term($name, 'category', array('slug' => $slug));
+        if (is_wp_error($created)) { fwrite(STDERR, "Could not initialize newsroom categories.\n"); exit(1); }
+    }
+}
 echo "Activated Sogang Newsroom Test theme.\n";

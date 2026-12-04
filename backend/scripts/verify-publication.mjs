@@ -83,6 +83,15 @@ async function wordpress(endpoint, method = 'GET', body) {
 }
 try {
   await wordpress('users/me?context=edit');
+  const categoryRows = await wordpress(
+    'categories?slug=sogang-news&hide_empty=false',
+  );
+  assert.equal(
+    categoryRows.length,
+    1,
+    'Run the local WordPress setup to initialize categories.',
+  );
+  const expectedCategoryId = categoryRows[0].id;
   pass('WordPress application-password authentication');
   await admin.connect();
   developmentFingerprint = await fingerprint();
@@ -194,6 +203,10 @@ try {
     ],
   );
   await connection.query(
+    'UPDATE "Article" SET "category"=\'NEWS\',"sourceBoardId"=\'143\' WHERE "id"=$1',
+    [articleId],
+  );
+  await connection.query(
     'INSERT INTO "ArticleImage" ("articleId","id","sourceUrl","url","captionKo","captionEn","href","position") VALUES ($1,$2,$3,$4,$5,$6,$7,0)',
     [
       articleId,
@@ -258,6 +271,8 @@ try {
   const historyArticle = (
     await api('', 'POST', {
       sourceUrl: 'https://www.sogang.ac.kr/ko/detail/900000001',
+      category: 'NEWS',
+      sourceBoardId: '143',
       contentBlocks: [
         {
           id: 'title',
@@ -640,6 +655,14 @@ try {
   const published = await wordpress(`posts/${wpPostId}?context=edit`);
   assert.equal(published.status, 'publish');
   assert.equal(new Date(`${published.date_gmt}Z`).toISOString(), sourceDate);
+  assert.ok(published.categories.includes(expectedCategoryId));
+  const categoryPosts = await wordpress(
+    `posts?categories=${expectedCategoryId}&slug=sogang-article-${articleId}&context=edit`,
+  );
+  assert.equal(categoryPosts.length, 1);
+  pass(
+    'WordPress category matches the source classification and appears in its category list',
+  );
   assert.equal(job.publishedAt, sourceDate);
   assert.ok(Date.parse(job.completedAt) > Date.parse(sourceDate));
   pass(

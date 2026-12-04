@@ -22,5 +22,24 @@ add_action('pre_get_posts', function ($query) {
     if (!is_admin() && $query->is_main_query() && ($query->is_home() || $query->is_archive() || $query->is_search())) {
         $query->set('post_type', 'post');
         $query->set('posts_per_page', 10);
+        $query->set('orderby', array('date' => 'DESC', 'ID' => 'DESC'));
     }
 });
+
+function sogang_newsroom_categories() {
+    return array('sogang-news' => 'Sogang News', 'sogang-people' => 'Sogang People', 'research-highlights' => 'Research Highlights');
+}
+function sogang_newsroom_category_tabs() {
+    $all = home_url('/');
+    if (is_search()) { $all = add_query_arg('s', get_search_query(), $all); }
+    echo '<nav class="category-tabs" aria-label="News categories">';
+    echo '<a' . ((!is_category() && !get_query_var('cat')) ? ' aria-current="page"' : '') . ' href="' . esc_url($all) . '">All News</a>';
+    foreach (sogang_newsroom_categories() as $slug => $label) {
+        $term = get_term_by('slug', $slug, 'category');
+        if (!$term) { echo '<span>' . esc_html($label) . '</span>'; continue; }
+        $url = get_category_link($term->term_id);
+        if (is_search()) { $url = add_query_arg('s', get_search_query(), $url); }
+        echo '<a' . ((is_category($term->term_id) || (int)get_query_var('cat') === (int)$term->term_id) ? ' aria-current="page"' : '') . ' href="' . esc_url($url) . '">' . esc_html($label) . '</a>';
+    }
+    echo '</nav>';
+}

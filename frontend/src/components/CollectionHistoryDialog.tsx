@@ -4,11 +4,13 @@ import ErrorNotice from "./ErrorNotice";
 import { getCollectionHistory } from "../api/articles";
 import type {
   ArticleStatus,
+  ArticleCategory,
   CollectionHistoryItem,
   CollectedArticle,
 } from "../types";
 import { formatDate, statusLabel } from "../utils/articleStatus";
 import { asApiError, ApiError } from "../utils/apiError";
+import { categoryLabels } from "../utils/articleCategory";
 
 export default function CollectionHistoryDialog({
   existingIds,
@@ -22,6 +24,7 @@ export default function CollectionHistoryDialog({
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ArticleStatus | "">("");
+  const [category, setCategory] = useState<ArticleCategory | "">("");
   const [items, setItems] = useState<CollectionHistoryItem[]>([]);
   const [selected, setSelected] = useState<Record<string, CollectedArticle>>(
     {},
@@ -41,7 +44,11 @@ export default function CollectionHistoryDialog({
     Promise.resolve()
       .then(() => {
         if (active) setLoading(true);
-        return getCollectionHistory({ q: search, status: status || undefined });
+        return getCollectionHistory({
+          q: search,
+          status: status || undefined,
+          category: category || undefined,
+        });
       })
       .then((page) => {
         if (active && generation.current === current) {
@@ -59,7 +66,7 @@ export default function CollectionHistoryDialog({
     return () => {
       active = false;
     };
-  }, [search, status, reload]);
+  }, [search, status, category, reload]);
   async function more() {
     if (!after || loading) return;
     const current = generation.current;
@@ -68,6 +75,7 @@ export default function CollectionHistoryDialog({
       const page = await getCollectionHistory({
         q: search,
         status: status || undefined,
+        category: category || undefined,
         after,
       });
       if (generation.current === current) {
@@ -95,6 +103,23 @@ export default function CollectionHistoryDialog({
         추가합니다.
       </p>
       <div className="history-filters">
+        <label>
+          기사 분류
+          <select
+            value={category}
+            onChange={(event) => {
+              setLoading(true);
+              setCategory(event.target.value as ArticleCategory | "");
+            }}
+          >
+            <option value="">전체</option>
+            {Object.entries(categoryLabels).map(([value, label]) => (
+              <option value={value} key={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           제목·URL 검색
           <input
@@ -160,6 +185,7 @@ export default function CollectionHistoryDialog({
                 <span>
                   <strong>{article.titleKo}</strong>
                   <span className="history-meta">
+                    {categoryLabels[article.category ?? "UNKNOWN"]} ·{" "}
                     {statusLabel[article.status]} · 원문 게시일:{" "}
                     {formatDate(article.publishedAt)}
                     <br />

@@ -5,10 +5,11 @@ global $wp_query;
 ?>
 <main id="main" class="container main">
     <h1 class="page-title"><?php echo is_search() ? 'Search results' : 'News'; ?></h1>
-    <div class="section-label">All News</div>
+    <?php sogang_newsroom_category_tabs(); ?>
     <div class="list-toolbar">
         <span class="post-count"><?php echo esc_html(number_format_i18n($wp_query->found_posts)); ?> posts in total</span>
         <form class="search-form" method="get" action="<?php echo esc_url(home_url('/')); ?>">
+            <?php if (get_query_var('cat')) : ?><input type="hidden" name="cat" value="<?php echo esc_attr((int)get_query_var('cat')); ?>"><?php endif; ?>
             <label class="screen-reader-text" for="news-search">Search news</label>
             <input id="news-search" type="search" name="s" value="<?php echo esc_attr(get_search_query()); ?>" placeholder="Search news">
             <button type="submit">Search</button>

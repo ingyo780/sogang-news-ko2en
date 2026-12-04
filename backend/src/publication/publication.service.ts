@@ -17,6 +17,7 @@ import {
   publicationExcerpt,
   escapeHtml,
   sourcePublicationDate,
+  publicationCategory,
 } from './publication-content.js';
 import { PublicationFiles } from './publication-files.service.js';
 import { WordPressClient, WordPressError } from './wordpress.client.js';
@@ -159,6 +160,14 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       });
     }
     sourcePublicationDate(snapshot);
+    if (!snapshot.category)
+      throw new ConflictException({
+        code: 'ARTICLE_CATEGORY_MISSING',
+        message: '원문 기사 분류를 확인한 뒤 게시해 주세요.',
+      });
+    snapshot.wordpressCategoryId = await this.wordpress.getCategoryId(
+      snapshot.category,
+    );
     const hash = createHash('sha256')
       .update(JSON.stringify(snapshot))
       .digest('hex');
@@ -248,6 +257,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
     owner: string,
     post: WordPressPost,
     expectedDate: string,
+    expectedCategory: number,
   ) {
     const remoteDate = post.date_gmt
       ? new Date(
@@ -264,6 +274,12 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       throw new WordPressError(
         'WORDPRESS_DATE_MISMATCH',
         'WordPress 게시일이 원문 게시일과 일치하는지 확인하지 못했습니다. 게시 결과 확인을 사용해 주세요.',
+        true,
+      );
+    if (!post.categories?.includes(expectedCategory))
+      throw new WordPressError(
+        'WORDPRESS_CATEGORY_MISMATCH',
+        'WordPress 글의 분류를 확인하지 못했습니다. 기존 글의 분류를 확인한 뒤 게시 결과 확인을 사용하세요.',
         true,
       );
     await this.prisma.$transaction(async (tx) => {
@@ -384,6 +400,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
     heartbeat.unref();
     try {
       const expectedDate = sourcePublicationDate(snapshot);
+      const expectedCategory = publicationCategory(snapshot);
       if (!postId) {
         await this.checkpoint(job.articleId, owner, {
           phase: 'DRAFT',
@@ -435,6 +452,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
         status: 'draft',
         featured_media:
           firstImage?.type === 'image' ? media[firstImage.imageId].id : 0,
+        categories: [expectedCategory],
       });
       await this.checkpoint(job.articleId, owner, {
         phase: 'PUBLISH',
@@ -450,7 +468,13 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           'WordPress 공개 상태를 확인할 수 없습니다.',
           true,
         );
-      await this.finish(job.articleId, owner, published, expectedDate);
+      await this.finish(
+        job.articleId,
+        owner,
+        published,
+        expectedDate,
+        expectedCategory,
+      );
       mutationInProgress = false;
     } catch (error) {
       if (
@@ -557,6 +581,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           owner,
           post,
           sourcePublicationDate(snapshotOf(job)),
+          publicationCategory(snapshotOf(job)),
         );
       else
         await this.checkpoint(articleId, owner, {

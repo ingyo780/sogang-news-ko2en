@@ -6,6 +6,9 @@ import type {
   Publication,
   CollectedArticle,
   CollectionHistoryItem,
+  ArticleCategory,
+  CollectionBatch,
+  CollectionBatchSummary,
 } from "../types";
 import { ApiError } from "../utils/apiError.ts";
 
@@ -64,6 +67,8 @@ export function summarizeArticle(article: Article): ArticleSummary {
   return {
     id: article.id,
     sourceUrl: article.sourceUrl,
+    sourceBoardId: article.sourceBoardId,
+    category: article.category,
     authorName: article.authorName,
     publishedAt: article.publishedAt,
     createdAt: article.createdAt,
@@ -110,6 +115,7 @@ export function getCollectionHistory(
   query: {
     q?: string;
     status?: ArticleStatus;
+    category?: ArticleCategory;
     after?: string;
     limit?: number;
   } = {},
@@ -118,6 +124,58 @@ export function getCollectionHistory(
   for (const [key, value] of Object.entries(query))
     if (value) params.set(key, String(value));
   return request(`/api/collection/history?${params}`);
+}
+export interface BatchInput {
+  requestId: string;
+  startDate: string;
+  endDate: string;
+  categories: ArticleCategory[];
+}
+export function getCollectionBatches(): Promise<CollectionBatchSummary[]> {
+  return request("/api/collection/batches");
+}
+export function createCollectionBatch(
+  input: BatchInput,
+): Promise<CollectionBatch> {
+  return request("/api/collection/batches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+export function getCollectionBatch(
+  id: string,
+  after?: string,
+): Promise<CollectionBatch> {
+  return request(
+    `/api/collection/batches/${encodeURIComponent(id)}?${new URLSearchParams({ limit: "30", ...(after ? { after } : {}) })}`,
+  );
+}
+export function controlCollectionBatch(
+  id: string,
+  action: "start" | "cancel" | "retry",
+  sourceIds?: string[],
+): Promise<CollectionBatch> {
+  return request(
+    `/api/collection/batches/${encodeURIComponent(id)}/${action}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      ...(action === "start"
+        ? { body: JSON.stringify(sourceIds ? { sourceIds } : {}) }
+        : {}),
+    },
+  );
+}
+export function updateArticleCategory(
+  article: Article,
+  category: ArticleCategory,
+): Promise<Article> {
+  return request(`/api/articles/${encodeURIComponent(article.id)}/category`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, expectedUpdatedAt: article.updatedAt }),
+  });
 }
 export function updateSourceDate(
   article: Article,

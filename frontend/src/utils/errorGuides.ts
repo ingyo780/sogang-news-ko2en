@@ -1,7 +1,13 @@
 export type ErrorContext =
   "collection" | "history" | "translation" | "review" | "publication";
 export type RecoveryAction =
-  "retry" | "refresh" | "review" | "publication" | "source-date" | "none";
+  | "retry"
+  | "refresh"
+  | "review"
+  | "publication"
+  | "source-date"
+  | "category"
+  | "none";
 export type ErrorGuide = {
   title: string;
   instruction: string;
@@ -18,6 +24,63 @@ export const errorGuides: Record<string, ErrorGuide> = {};
 function register(codes: string[], value: ErrorGuide) {
   for (const code of codes) errorGuides[code] = value;
 }
+register(
+  ["ARTICLE_CATEGORY_MISSING"],
+  guide(
+    "원문 기사 분류를 확인해 주세요",
+    "원문이 서강 뉴스·서강 피플·연구 성과 중 어디에 속하는지 확인해 지정하세요. 분류 변경 후 다시 검사 완료해야 합니다.",
+    "category",
+    "기사 분류 확인",
+  ),
+);
+register(
+  ["WORDPRESS_CATEGORY_MISSING"],
+  guide(
+    "게시 카테고리 설정을 확인해 주세요",
+    "관리자에게 WordPress의 서강 뉴스·서강 피플·연구 성과 카테고리 연결을 요청하세요. 설정 후 기존 게시 작업을 확인하고 재시도하세요.",
+  ),
+);
+register(
+  ["WORDPRESS_CATEGORY_MISMATCH"],
+  guide(
+    "게시된 글의 분류를 확인해 주세요",
+    "관리자에게 기존 WordPress 글의 분류를 대조·수정하도록 요청한 뒤 게시 결과 확인을 사용하세요.",
+    "publication",
+    "게시 결과 확인",
+  ),
+);
+register(
+  [
+    "SOURCE_LIST_INVALID",
+    "COLLECTION_BATCH_FAILED",
+    "COLLECTION_BATCH_STATE_CHANGED",
+    "COLLECTION_BATCH_NOT_FOUND",
+  ],
+  guide(
+    "기간 수집 상태를 확인해 주세요",
+    "최신 상태를 조회하세요. 목록 조회가 실패하면 이어서 재시도하고, 추출 실패는 실패·남은 추출 재개를 사용하세요. 완료된 기사는 유지됩니다.",
+    "refresh",
+    "수집 상태 확인",
+  ),
+);
+register(
+  [
+    "SOURCE_CATEGORY_CONFLICT",
+    "SOURCE_DATE_UNVERIFIABLE",
+    "COLLECTION_DATE_CHANGED",
+  ],
+  guide(
+    "원문 정보를 확인해 주세요",
+    "원문 목록과 기사의 분류·게시일을 확인하세요. 날짜를 판단할 수 없는 기사는 기간 추출에서 제외됩니다. 이미 저장된 기사는 수집 이력에서 확인할 수 있습니다.",
+  ),
+);
+register(
+  ["COLLECTION_RANGE_INVALID"],
+  guide(
+    "수집 기간을 확인해 주세요",
+    "시작일·종료일을 올바른 날짜로 입력하세요. 종료일은 시작일과 같거나 이후여야 합니다.",
+  ),
+);
 register(
   ["INVALID_ARTICLE_URL", "SOURCE_URL_NOT_ALLOWED", "ARTICLE_SOURCE_NOT_FOUND"],
   guide(

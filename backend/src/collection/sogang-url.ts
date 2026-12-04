@@ -26,16 +26,26 @@ export function normalizeArticleUrl(input: string): string {
 
 export function allowedSourceUrl(
   value: string,
-  kind: 'article' | 'image',
+  kind: 'article' | 'image' | 'list',
 ): URL {
   try {
     const url = new URL(value);
     const validPath =
-      kind === 'article'
-        ? /^\/ko\/detail\/[1-9]\d*\/?$/u.test(url.pathname)
-        : /^\/(?:dataview\/board|file-fe-prd\/board|file-en\/board)\//u.test(
-            url.pathname,
-          );
+      kind === 'list'
+        ? url.pathname === '/api/api/v1/mainKo/BbsData/boardList' &&
+          ['143', '610', '58'].includes(
+            url.searchParams.get('bbsConfigFk') ?? '',
+          ) &&
+          /^[1-9]\d{0,3}$/.test(url.searchParams.get('pageNum') ?? '') &&
+          url.searchParams.get('pageSize') === '100' &&
+          [...url.searchParams.keys()].every((key) =>
+            ['bbsConfigFk', 'pageNum', 'pageSize'].includes(key),
+          )
+        : kind === 'article'
+          ? /^\/ko\/detail\/[1-9]\d*\/?$/u.test(url.pathname)
+          : /^\/(?:dataview\/board|file-fe-prd\/board|file-en\/board)\//u.test(
+              url.pathname,
+            );
     if (
       url.protocol !== 'https:' ||
       url.hostname !== 'www.sogang.ac.kr' ||

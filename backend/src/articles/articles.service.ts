@@ -16,6 +16,7 @@ import type {
 } from './article.types.js';
 import { isContentBlocks } from './validation/content-blocks.validator.js';
 import type { UpdateSourceDateDto } from './dto/update-source-date.dto.js';
+import type { UpdateCategoryDto } from './dto/update-category.dto.js';
 import { sourcePublicationDate } from '../publication/publication-content.js';
 import {
   articleSegments,
@@ -25,6 +26,8 @@ import {
 const articleSelect = {
   id: true,
   sourceUrl: true,
+  sourceBoardId: true,
+  category: true,
   contentBlocks: true,
   authorName: true,
   status: true,
@@ -72,6 +75,8 @@ function toArticle(
   return {
     id: record.id,
     sourceUrl: record.sourceUrl,
+    sourceBoardId: record.sourceBoardId,
+    category: record.category,
     contentBlocks: record.contentBlocks,
     images: record.images.map((image) => ({
       ...image,
@@ -109,6 +114,8 @@ function toSummary(
   return {
     id: article.id,
     sourceUrl: article.sourceUrl,
+    sourceBoardId: article.sourceBoardId,
+    category: article.category,
     authorName: article.authorName,
     publishedAt: article.publishedAt,
     createdAt: article.createdAt,
@@ -170,6 +177,8 @@ export class ArticlesService {
         data: {
           id: articleId,
           sourceUrl: url.toString(),
+          sourceBoardId: input.sourceBoardId,
+          category: input.category,
           contentBlocks: input.contentBlocks,
           authorName: input.authorName,
           publishedAt:
@@ -226,6 +235,7 @@ export class ArticlesService {
       where: {
         ...(query.after ? { id: { gt: query.after } } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.category ? { category: query.category } : {}),
       },
       orderBy: { id: 'asc' },
       take: query.limit + 1,
@@ -340,5 +350,79 @@ export class ArticlesService {
       });
     }
     return toArticle(article, this.publicBaseUrl);
+  }
+
+  async updateCategory(
+    id: string,
+    input: UpdateCategoryDto,
+  ): Promise<ArticleResponse> {
+    const article = await this.findOne(id);
+    if (Date.parse(article.updatedAt) !== Date.parse(input.expectedUpdatedAt))
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message: '기사가 변경되었습니다. 최신 내용을 확인하세요.',
+      });
+    if (
+      ![
+        'COLLECTED',
+        'IN_REVIEW',
+        'NEEDS_CONFIRMATION',
+        'TRANSLATION_FAILED',
+        'APPROVED',
+        'UPLOAD_FAILED',
+      ].includes(article.status)
+    )
+      throw new ConflictException({
+        code: 'ARTICLE_NOT_REVIEWABLE',
+        message: '현재 상태에서는 분류를 변경할 수 없습니다.',
+      });
+    const job = await this.prisma.publication.findUnique({
+      where: { articleId: id },
+    });
+    if (
+      job &&
+      !(
+        job.state === 'FAILED' &&
+        job.phase === 'QUEUED' &&
+        !job.postId &&
+        !job.pendingImageId &&
+        Object.keys(job.media as object).length === 0
+      )
+    )
+      throw new ConflictException({
+        code: 'PUBLICATION_CONTENT_CHANGED',
+        message:
+          '게시 작업이 시작된 기사입니다. 기존 게시 결과부터 확인하세요.',
+      });
+    if (article.category === input.category) return article;
+    const updated = await this.prisma.article.updateMany({
+      where: {
+        id,
+        status: article.status,
+        updatedAt: new Date(input.expectedUpdatedAt),
+      },
+      data: {
+        category: input.category,
+        contentVersion: { increment: 1 },
+        reviewedVersion: null,
+        reviewedAt: null,
+        status: article.reviewIssues.some((issue) => !issue.resolved)
+          ? 'NEEDS_CONFIRMATION'
+          : article.contentBlocks.some(
+                (block) => block.type !== 'image' && block.textEn?.trim(),
+              )
+            ? 'IN_REVIEW'
+            : 'COLLECTED',
+        updatedAt: new Date(
+          Math.max(Date.now(), Date.parse(article.updatedAt) + 1),
+        ),
+      },
+    });
+    if (!updated.count)
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message: '기사가 변경되었습니다. 다시 조회하세요.',
+      });
+    return this.findOne(id);
   }
 }

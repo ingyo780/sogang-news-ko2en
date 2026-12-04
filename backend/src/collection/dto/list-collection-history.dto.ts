@@ -8,9 +8,16 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { ArticleStatus } from '../../generated/prisma/client.js';
+import {
+  ArticleStatus,
+  ArticleCategory,
+} from '../../generated/prisma/client.js';
 
 export class ListCollectionHistoryDto {
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsEnum(ArticleCategory)
+  category?: ArticleCategory;
+
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsString()
   @MaxLength(500)

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { escapeHtml, safeWebUrl } from './publication-content.js';
+import { categorySlugs } from '../articles/article-category.js';
+import type { KnownCategory } from '../articles/article-category.js';
 import type {
   PublicationImage,
   WordPressMedia,
@@ -31,6 +33,30 @@ export class WordPressClient {
   }
   mediaSlug(articleId: string, imageId: string) {
     return `sogang-image-${articleId}-${imageId}`;
+  }
+
+  async getCategoryId(category: KnownCategory): Promise<number> {
+    const slug = categorySlugs[category];
+    const rows = await this.request(`categories?slug=${slug}&hide_empty=false`);
+    const found = Array.isArray(rows)
+      ? rows.filter(
+          (row: unknown) =>
+            row &&
+            typeof row === 'object' &&
+            'slug' in row &&
+            row.slug === slug,
+        )
+      : [];
+    if (
+      found.length !== 1 ||
+      !Number.isSafeInteger(found[0].id) ||
+      found[0].id <= 0
+    )
+      throw new WordPressError(
+        'WORDPRESS_CATEGORY_MISSING',
+        'WordPress 기사 카테고리가 연결되지 않았습니다. 관리자에게 카테고리 설정을 요청하세요.',
+      );
+    return found[0].id as number;
   }
 
   private async request(

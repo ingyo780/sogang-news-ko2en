@@ -3,6 +3,8 @@ export const mockArticles: Article[] = [
   {
     id: "00000000-0000-4000-8000-000000000001",
     sourceUrl: "https://example.com/news/1",
+    sourceBoardId: "143",
+    category: "NEWS",
     contentBlocks: [
       {
         id: "article-1-title",
@@ -51,6 +53,8 @@ export const mockArticles: Article[] = [
   {
     id: "00000000-0000-4000-8000-000000000002",
     sourceUrl: "https://example.com/news/2",
+    sourceBoardId: "610",
+    category: "PEOPLE",
     contentBlocks: [
       {
         id: "article-2-title",
@@ -81,6 +85,8 @@ export const mockArticles: Article[] = [
   {
     id: "00000000-0000-4000-8000-000000000003",
     sourceUrl: "https://example.com/news/3",
+    sourceBoardId: "58",
+    category: "RESEARCH",
     contentBlocks: [
       {
         id: "article-3-title",

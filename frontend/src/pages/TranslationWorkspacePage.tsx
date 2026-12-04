@@ -10,9 +10,17 @@ import {
   saveReviewDraft,
   translateArticle,
   updateSourceDate,
+  updateArticleCategory,
 } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
-import type { Article, ReviewEntity } from "../types";
+import type { Article, ReviewEntity, ArticleCategory } from "../types";
+import CategoryTabs from "../components/CategoryTabs";
+import {
+  categoryLabels,
+  filterCategory,
+  knownCategories,
+} from "../utils/articleCategory";
+import type { CategoryFilter } from "../utils/articleCategory";
 import ArticlePreview from "../components/ArticlePreview";
 import WorkspaceDialog from "../components/WorkspaceDialog";
 import ReviewIssueCard from "../components/ReviewIssueCard";
@@ -97,6 +105,10 @@ function TranslationWorkspace({
     { id: string; title: string; error: ApiError }[]
   >([]);
   const [sourceDateOpen, setSourceDateOpen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const [categoryValue, setCategoryValue] = useState<ArticleCategory>("NEWS");
+  const [categoryError, setCategoryError] = useState<ApiError | null>(null);
   const [errorContext, setErrorContext] = useState<ErrorContext>("review");
   const [conflict, setConflict] = useState<Article | null>(null);
   const [backup, setBackup] = useState<{
@@ -335,8 +347,9 @@ function TranslationWorkspace({
     ...pendingEdits.captions.map((edit) => `image:${edit.imageId}`),
   ]);
   const busy = !!busyLabel;
-  const index = articles.findIndex((item) => item.id === activeId);
-  const approved = articles.filter((item) => item.status === "APPROVED");
+  const visibleArticles = filterCategory(articles, categoryFilter);
+  const index = visibleArticles.findIndex((item) => item.id === activeId);
+  const approved = visibleArticles.filter((item) => item.status === "APPROVED");
   const publishTargets =
     publishScope === "all"
       ? approved
@@ -527,7 +540,15 @@ function TranslationWorkspace({
   async function publish() {
     setErrorContext("publication");
     if (running.current || !publishTargets.length) return;
-    if (!confirmPublish(publishTargets.map(articleTitle))) return;
+    if (
+      !confirmPublish(
+        publishTargets.map(articleTitle),
+        publishTargets.map(
+          (item) => categoryLabels[item.category ?? "UNKNOWN"],
+        ),
+      )
+    )
+      return;
     running.current = true;
     setBusyLabel("게시 요청 중");
     setError("");
@@ -680,18 +701,65 @@ function TranslationWorkspace({
     }
   }
 
+  function openCategory(id = article?.id) {
+    const target = articles.find((item) => item.id === id);
+    if (!target) return;
+    switchArticle(target.id);
+    setCategoryValue(target.category === "UNKNOWN" ? "NEWS" : target.category);
+    setCategoryError(null);
+    setCategoryOpen(true);
+  }
+  async function saveCategory() {
+    if (!article || !draft || running.current) return;
+    running.current = true;
+    setBusyLabel("기사 분류 저장 중");
+    setCategoryError(null);
+    try {
+      let source = article;
+      if (dirty) {
+        source = await saveReviewDraft(source, reviewEdits(source, draft));
+        acceptSaved(source);
+      }
+      const saved = await updateArticleCategory(source, categoryValue);
+      acceptSaved(saved);
+      setCategoryFilter("ALL");
+      setCategoryOpen(false);
+      setPublicationErrors((old) => old.filter((item) => item.id !== saved.id));
+      setNotice(
+        source.category === saved.category
+          ? "분류가 동일하여 변경하지 않았습니다."
+          : "기사 분류를 저장했습니다. 검토 후 다시 검사 완료해 주세요.",
+      );
+    } catch (error) {
+      setCategoryError(asApiError(error));
+    } finally {
+      running.current = false;
+      setBusyLabel("");
+    }
+  }
   return (
     <main className="translation-workspace">
+      <CategoryTabs
+        articles={articles}
+        value={categoryFilter}
+        disabled={busy}
+        onChange={(value) => {
+          setCategoryFilter(value);
+          const visible = filterCategory(articles, value);
+          if (!visible.some((item) => item.id === activeId))
+            switchArticle(visible[0]?.id ?? "");
+        }}
+      />
       <section className="article-switcher" aria-label="기사 선택">
         <label htmlFor="workspace-article">작업할 기사</label>
         <select
           id="workspace-article"
-          disabled={busy || !articles.length}
+          disabled={busy || !visibleArticles.length}
           value={activeId}
           onChange={(event) => switchArticle(event.target.value)}
         >
-          {!articles.length && <option value="">기사 없음</option>}
-          {articles.map((item, idx) => (
+          {!visibleArticles.length && <option value="">기사 없음</option>}
+          {visibleArticles.map((item, idx) => (
             <option key={item.id} value={item.id}>
               {idx + 1}. {articleTitle(item)} · {statusLabel[item.status]}
               {drafts[item.id] && isDraftDirty(item, drafts[item.id])
@@ -704,17 +772,17 @@ function TranslationWorkspace({
           <button
             aria-label="이전 기사"
             disabled={busy || index <= 0}
-            onClick={() => switchArticle(articles[index - 1].id)}
+            onClick={() => switchArticle(visibleArticles[index - 1].id)}
           >
             이전
           </button>
           <span>
-            {articles.length ? index + 1 : 0} / {articles.length}
+            {visibleArticles.length ? index + 1 : 0} / {visibleArticles.length}
           </span>
           <button
             aria-label="다음 기사"
-            disabled={busy || index < 0 || index >= articles.length - 1}
-            onClick={() => switchArticle(articles[index + 1].id)}
+            disabled={busy || index < 0 || index >= visibleArticles.length - 1}
+            onClick={() => switchArticle(visibleArticles[index + 1].id)}
           >
             다음
           </button>
@@ -731,6 +799,7 @@ function TranslationWorkspace({
             else setDialog("names");
           }}
           onSourceDate={() => setSourceDateOpen(true)}
+          onCategory={() => openCategory()}
         />
       )}
       {!!publicationErrors.length && (
@@ -742,6 +811,7 @@ function TranslationWorkspace({
                 error={failure.error}
                 context="publication"
                 articleId={failure.id}
+                onCategory={() => openCategory(failure.id)}
                 onSourceDate={() => {
                   switchArticle(failure.id);
                   setSourceDateOpen(true);
@@ -770,14 +840,35 @@ function TranslationWorkspace({
       )}
       {!loading && !article && (
         <div className="empty-state">
-          작업할 기사가 없습니다. 수집 화면에서 기사를 선택하고 번역·검증 시작을
-          눌러 주세요.
+          {articles.length
+            ? "선택한 분류에 기사가 없습니다. 전체 또는 다른 분류를 선택하세요."
+            : "작업할 기사가 없습니다. 수집 화면에서 기사를 선택하고 번역·검증 시작을 눌러 주세요."}
         </div>
       )}
       {article && draft && working && (
         <>
           <div className="workspace-article-meta">
             <span className="status-badge">{statusLabel[article.status]}</span>
+            <span className="category-badge">
+              {categoryLabels[article.category ?? "UNKNOWN"]}
+            </span>
+            <button
+              className="metadata-button"
+              disabled={
+                busy ||
+                ![
+                  "COLLECTED",
+                  "IN_REVIEW",
+                  "NEEDS_CONFIRMATION",
+                  "TRANSLATION_FAILED",
+                  "APPROVED",
+                  "UPLOAD_FAILED",
+                ].includes(article.status)
+              }
+              onClick={() => openCategory()}
+            >
+              분류 확인
+            </button>
             <a href={article.sourceUrl} target="_blank" rel="noreferrer">
               원문 기사
             </a>
@@ -1140,7 +1231,7 @@ function TranslationWorkspace({
               >
                 <option value="current">이 기사만</option>
                 <option value="all">
-                  전체 기사 중 검증 완료 ({approved.length}건)
+                  현재 분류 중 검증 완료 ({approved.length}건)
                 </option>
               </select>
               <button
@@ -1484,6 +1575,56 @@ function TranslationWorkspace({
           onSave={saveSourceDate}
           onRefresh={refreshCurrent}
         />
+      )}
+      {categoryOpen && article && (
+        <WorkspaceDialog
+          title="원문 기사 분류 확인"
+          onClose={() => {
+            if (!busy) setCategoryOpen(false);
+          }}
+        >
+          <a href={article.sourceUrl} target="_blank" rel="noreferrer">
+            원문에서 분류 확인
+          </a>
+          <label>
+            기사 분류
+            <select
+              value={categoryValue}
+              disabled={busy}
+              onChange={(event) =>
+                setCategoryValue(event.target.value as ArticleCategory)
+              }
+            >
+              {knownCategories.map((value) => (
+                <option key={value} value={value}>
+                  {categoryLabels[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            원문의 분류를 확인해 지정하세요. 분류를 변경하면 승인이 해제되며
+            다시 검사 완료해야 합니다.
+          </p>
+          {categoryError && (
+            <ErrorNotice
+              error={categoryError}
+              context="review"
+              onRefresh={() => {
+                setCategoryOpen(false);
+                void refreshCurrent();
+              }}
+            />
+          )}
+          <div className="dialog-actions">
+            <button disabled={busy} onClick={() => setCategoryOpen(false)}>
+              취소
+            </button>
+            <button disabled={busy} onClick={() => void saveCategory()}>
+              분류 저장
+            </button>
+          </div>
+        </WorkspaceDialog>
       )}
       {conflict && article && working && (
         <WorkspaceDialog

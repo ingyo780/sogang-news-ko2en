@@ -8,16 +8,23 @@ import { SogangArticleExtractor } from './sogang-article.extractor.js';
 import { ImageStorageService } from './image-storage.service.js';
 import { CollectionHistoryService } from './collection-history.service.js';
 import { CollectionHistoryController } from './collection-history.controller.js';
+import { CollectionBatchController } from './collection-batch.controller.js';
+import { CollectionBatchService } from './collection-batch.service.js';
 
 @Module({
   imports: [ArticlesModule, PrismaModule],
-  controllers: [CollectionController, CollectionHistoryController],
+  controllers: [
+    CollectionController,
+    CollectionHistoryController,
+    CollectionBatchController,
+  ],
   providers: [
     CollectionService,
     SourceClient,
     SogangArticleExtractor,
     ImageStorageService,
     CollectionHistoryService,
+    CollectionBatchService,
   ],
   exports: [CollectionService],
 })

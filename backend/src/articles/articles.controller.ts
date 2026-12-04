@@ -9,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { UpdateSourceDateDto } from './dto/update-source-date.dto.js';
+import { UpdateCategoryDto } from './dto/update-category.dto.js';
 import { ArticlesService } from './articles.service.js';
 import { CreateArticleDto } from './dto/create-article.dto.js';
 import { ListArticlesDto } from './dto/list-articles.dto.js';
@@ -38,5 +39,13 @@ export class ArticlesController {
     @Body() input: UpdateSourceDateDto,
   ) {
     return this.articles.updateSourceDate(id, input);
+  }
+
+  @Patch(':id/category')
+  updateCategory(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: UpdateCategoryDto,
+  ) {
+    return this.articles.updateCategory(id, input);
   }
 }

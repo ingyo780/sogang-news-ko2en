@@ -11,7 +11,8 @@
     "build": "nest build",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:deploy": "prisma migrate deploy",
+    "db:deploy": "prisma migrate deploy && node scripts/backfill-categories.mjs",
+    "db:backfill-categories": "node scripts/backfill-categories.mjs",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -25,6 +26,7 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "verify:publication": "npm run build && node scripts/verify-publication.mjs",
+    "verify:multi": "npm run build && node scripts/verify-multi.mjs",
     "verify:translation:live": "node scripts/verify-translation.mjs"
   },
   "dependencies": {
