@@ -12,6 +12,7 @@ import {
   buildTranslationReview,
 } from '../review/review-metadata.js';
 import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
+import { matchingOrgUnits } from '../review/entity-operations.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -25,18 +26,16 @@ const TRANSLATABLE: ArticleStatus[] = [
 // 사진 설명은 블록 id와 겹치지 않게 앞에 붙여서 보낸다
 const CAPTION_PREFIX = 'image:';
 
-// 띄어쓰기, 마침표, 가운뎃점(·, ∙ 등)은 빼고 비교한다
-function normalize(text: string): string {
-  return text.replace(/[\s.·∙・‧]/g, '');
-}
-
 // 기사에 실제로 나오는 부서만 직제기구표에서 고른다
 function pickOrgUnits(texts: string[]): GlossaryEntry[] {
-  const normalized = texts.map(normalize);
-  return ORG_UNITS.filter((unit) => {
-    const name = normalize(unit.ko);
-    return normalized.some((text) => text.includes(name));
-  }).map((unit) => ({ ...unit }));
+  const found = new Set(
+    texts.flatMap((text) =>
+      matchingOrgUnits(text, ORG_UNITS).map((unit) => unit.ko),
+    ),
+  );
+  return ORG_UNITS.filter((unit) => found.has(unit.ko)).map((unit) => ({
+    ...unit,
+  }));
 }
 
 // 영문은 대소문자, 띄어쓰기, 굽은 따옴표 차이를 무시하고 비교한다
@@ -45,22 +44,12 @@ function normalizeEn(text: string): string {
 }
 
 // 긴 이름부터 찾아야 "미디어커뮤니케이션대학원" 안의 "커뮤니케이션대학"을 따로 세지 않는다
-const ORG_UNITS_LONGEST_FIRST = [...ORG_UNITS].sort(
-  (a, b) => normalize(b.ko).length - normalize(a.ko).length,
-);
-
 // 원문에 나온 부서명의 공식 영문명이 번역문에 그대로 들어갔는지 점검해서 빠진 것을 돌려준다
 function missingOrgUnits(textKo: string, textEn: string): GlossaryEntry[] {
-  let remaining = normalize(textKo);
   const english = normalizeEn(textEn);
-  const missing: GlossaryEntry[] = [];
-  for (const unit of ORG_UNITS_LONGEST_FIRST) {
-    const name = normalize(unit.ko);
-    if (!remaining.includes(name)) continue;
-    remaining = remaining.replaceAll(name, '\n'); // 찾은 자리는 지워서 짧은 이름과 겹치지 않게
-    if (!english.includes(normalizeEn(unit.en))) missing.push(unit);
-  }
-  return missing;
+  return matchingOrgUnits(textKo, ORG_UNITS).filter(
+    (unit) => !english.includes(normalizeEn(unit.en)),
+  );
 }
 
 @Injectable()

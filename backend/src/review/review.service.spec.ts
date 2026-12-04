@@ -49,7 +49,10 @@ function setup() {
     $transaction: vi.fn(),
   };
   prisma.$transaction.mockImplementation(async (callback) => callback(prisma));
-  const articles = { findOne: vi.fn().mockResolvedValue(article) };
+  const articles = {
+    findOne: vi.fn().mockResolvedValue(article),
+    storedReviewIssueIds: vi.fn().mockResolvedValue(new Set<string>()),
+  };
   const service = new ReviewService(
     prisma as unknown as PrismaService,
     articles as unknown as ArticlesService,
@@ -255,6 +258,24 @@ describe('article review', () => {
       await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
         response: { code: 'REVIEW_ISSUE_INVALID' },
       });
+    });
+    it('accepts retired checks from an already open tab without resolving active checks', async () => {
+      const { service, article, articles, prisma, input } = withIssues();
+      const retired = '44444444-4444-4444-8444-444444444444';
+      articles.storedReviewIssueIds.mockResolvedValue(
+        new Set([first, second, retired]),
+      );
+      input.resolvedIssues = [first, retired];
+      await service.saveDraft(article.id, input);
+      expect(articles.storedReviewIssueIds).toHaveBeenCalledWith(article.id);
+      expect(
+        toReviewIssues(
+          prisma.article.updateMany.mock.calls[0][0].data.reviewIssues,
+        ),
+      ).toMatchObject([
+        { id: first, resolved: true },
+        { id: second, resolved: false },
+      ]);
     });
   });
   it('approves the displayed version and records approval metadata without changing source content', async () => {

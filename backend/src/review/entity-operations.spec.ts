@@ -2,8 +2,10 @@ import {
   applyEntityChanges,
   entityReviewErrors,
   nameSpans,
+  matchingOrgUnits,
 } from './entity-operations.js';
 import type { ReviewEntity } from '../articles/article.types.js';
+import { ORG_UNITS } from '../translation/org-units.js';
 
 const entityId = '22222222-2222-4222-8222-222222222222';
 function fixture() {
@@ -171,5 +173,38 @@ describe('entity-linked review edits', () => {
     entity.canonicalEn = 'Different Name';
     const errors = entityReviewErrors(segments, [entity], []);
     expect(errors[0]).toContain('Different Name');
+  });
+});
+
+describe('organization mentions in research articles', () => {
+  it.each([
+    '빛과 화학 정보를 연결하고 화학 자극에 반응한다.',
+    '박사학위와 수학적 모델, 물리학적 특성 및 생명과학 연구',
+    '화학과학의 발전과 화학 부작용을 연구했다.',
+    '화학(chemistry)은 물질을 연구하는 학문이다.',
+    '연구 분야(화학)를 소개했다.',
+  ])('does not treat subject words as departments: %s', (text) => {
+    expect(matchingOrgUnits(text, ORG_UNITS)).toEqual([]);
+  });
+
+  it.each([
+    ['화학과 박준우 교수 연구팀', ['화학']],
+    ['화학 학과 박준우 교수', ['화학']],
+    ['화학 전공 학생', ['화학']],
+    ['박준우(화학 01) 동문', ['화학']],
+    ['전공: 화학', ['화학']],
+    ['발전 홍보팀이 안내했다.', ['발전홍보팀']],
+    ['화학과와 물리학과의 공동 연구', ['물리학', '화학']],
+    ['생명과학부는 연구했다.', ['생명과학']],
+    ['서강인문콘텐츠랩과 대학언론사 소식', ['서강인문콘텐츠랩', '대학언론사']],
+    ['미디어커뮤니케이션대학원 행사', ['미디어커뮤니케이션대학원']],
+    [
+      '미디어커뮤니케이션대학원과 커뮤니케이션대학의 행사',
+      ['미디어커뮤니케이션대학원', '커뮤니케이션대학'],
+    ],
+  ])('recognizes actual organization context: %s', (text, names) => {
+    expect(matchingOrgUnits(text, ORG_UNITS).map((unit) => unit.ko)).toEqual(
+      names,
+    );
   });
 });

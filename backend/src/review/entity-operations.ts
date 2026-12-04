@@ -41,6 +41,75 @@ export interface EntityChange {
 export const normalizeName = (text: string) =>
   text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 
+// The organization chart also contains bare subject names such as 화학 and 사학.
+// Require department/major context instead of treating ordinary subject words
+// or substrings of 박사학위 and 화학적 as university organizations.
+export function matchingOrgUnits<T extends { ko: string }>(
+  text: string,
+  units: T[],
+): T[] {
+  const source = text;
+  const claimed: { start: number; end: number }[] = [];
+  const found = new Set<T>();
+  for (const unit of [...units].sort(
+    (a, b) => b.ko.replace(/\s/g, '').length - a.ko.replace(/\s/g, '').length,
+  )) {
+    const name = unit.ko.replace(/[\s.·∙・‧]/g, '');
+    if (!name) continue;
+    const pattern = new RegExp(
+      Array.from(name)
+        .map((character) => character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[\\s.·∙・‧]*'),
+      'gu',
+    );
+    const complete =
+      /(?:대학원|대학|학부|학과|전공|처|팀|센터|연구소|상담소|실|단|관|부|원|장|위원회|회의|기숙사|학사|언론사|랩)$/.test(
+        name,
+      );
+    for (const match of source.matchAll(pattern)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (claimed.some((span) => span.start < end && span.end > start))
+        continue;
+      const before = source.slice(0, start);
+      const after = source.slice(end);
+      if (/[\p{L}\p{N}]$/u.test(before)) continue;
+      const tail = after.replace(/^\s+/, '');
+      const department =
+        /^(?:학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
+          tail,
+        );
+      const alumni =
+        /[([（]\s*$/u.test(before) &&
+        /^['’]?\d{2,4}(?=$|[^\p{L}\p{N}])/u.test(tail);
+      const labeled = /(?:학과|학부|전공)\s*[:：]\s*$/u.test(before);
+      const completeTail =
+        !after ||
+        /^[^\p{L}\p{N}]/u.test(after) ||
+        /^(?:[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
+          after,
+        );
+      if (!(complete ? completeTail : department || alumni || labeled))
+        continue;
+      found.add(unit);
+      claimed.push({ start, end });
+    }
+  }
+  return units.filter((unit) => found.has(unit));
+}
+
+export function isGeneratedOrgUnitIssue(issue: ReviewIssue) {
+  return (
+    !!issue.expected &&
+    !!issue.source &&
+    issue.reason
+      .split('\n')
+      .every((line) =>
+        line.startsWith('직제기구표 공식 영문명이 번역문에 없습니다:'),
+      )
+  );
+}
+
 export function nameSpans(
   text: string,
   phrase: string,
@@ -88,9 +157,11 @@ export function completeEntityOccurrences(
     ];
     for (const segment of segments) {
       if (
-        !segment.ko
-          .replace(/\s/g, '')
-          .includes(entity.source.replace(/\s/g, ''))
+        entity.identity.startsWith('official:')
+          ? !matchingOrgUnits(segment.ko, [{ ko: entity.source }]).length
+          : !segment.ko
+              .replace(/\s/g, '')
+              .includes(entity.source.replace(/\s/g, ''))
       )
         continue;
       for (const text of names) {
@@ -351,6 +422,12 @@ export function entityReviewErrors(
     for (const key of issue.keys ?? [issue.key]) {
       if (nameKeys.has(key)) continue;
       const segment = segments.find((entry) => entry.key === key);
+      if (
+        segment &&
+        isGeneratedOrgUnitIssue(issue) &&
+        !matchingOrgUnits(segment.ko, [{ ko: issue.source! }]).length
+      )
+        continue;
       if (
         segment &&
         !normalizeName(segment.en).includes(normalizeName(expected))

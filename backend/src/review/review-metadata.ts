@@ -17,6 +17,8 @@ import {
   completeEntityOccurrences,
   nameSpans,
   normalizeName,
+  matchingOrgUnits,
+  isGeneratedOrgUnitIssue,
 } from './entity-operations.js';
 import type { ReviewSegment } from './entity-operations.js';
 
@@ -60,6 +62,18 @@ function quotedExpressions(reason: string): string[] {
   );
 }
 
+function orgUnitLocations(segments: ReviewSegment[]) {
+  const locations = new Map<string, ReviewSegment[]>();
+  for (const segment of segments) {
+    for (const unit of matchingOrgUnits(segment.ko, ORG_UNITS)) {
+      const matching = locations.get(unit.ko) ?? [];
+      matching.push(segment);
+      locations.set(unit.ko, matching);
+    }
+  }
+  return locations;
+}
+
 // The first source occurrence owns the only checkbox, independent of where
 // the model first reported a warning or whether stored metadata is legacy.
 function normalizeReviewLocations(
@@ -67,7 +81,88 @@ function normalizeReviewLocations(
   original: ReviewEntity[],
   segments: ReviewSegment[],
 ) {
-  const entities = completeEntityOccurrences(segments, original);
+  const locationsByUnit = orgUnitLocations(segments);
+  const sourceLocations = (source: string) => locationsByUnit.get(source) ?? [];
+  // Remove old inferred locations in subject-only paragraphs before completing
+  // occurrences, so bulk name edits cannot rewrite ordinary research terms.
+  original = original.flatMap((entity) => {
+    const automatic =
+      entity.identity.startsWith('official:') ||
+      issues.some(
+        (issue) =>
+          issue.entityId === entity.id && isGeneratedOrgUnitIssue(issue),
+      );
+    if (!automatic) return [entity];
+    const keys = new Set(
+      sourceLocations(entity.source).map((segment) => segment.key),
+    );
+    if (!segments.length) return [entity];
+    if (
+      !keys.size &&
+      !issues.some(
+        (issue) =>
+          issue.entityId === entity.id && !isGeneratedOrgUnitIssue(issue),
+      )
+    )
+      return [];
+    return [
+      {
+        ...entity,
+        occurrences: entity.occurrences.filter((occurrence) =>
+          keys.has(occurrence.key),
+        ),
+      },
+    ];
+  });
+  // Recheck old automatic glossary warnings against department context. Keep
+  // human/model uncertainties, but retire false checks without retranslating.
+  const retained = issues.flatMap((issue) => {
+    if (!segments.length || !isGeneratedOrgUnitIssue(issue)) return [issue];
+    const unit = ORG_UNITS.find((unit) => unit.ko === issue.source);
+    if (!unit) return [issue];
+    const entity = original.find((entity) => entity.id === issue.entityId);
+    const expected = entity?.canonicalEn ?? issue.expected!;
+    const locations = sourceLocations(unit.ko);
+    const missing = locations.some(
+      (segment) =>
+        !normalizeName(segment.en).includes(normalizeName(expected)) &&
+        !entity?.occurrences.some(
+          (occurrence) =>
+            occurrence.key === segment.key && occurrence.role === 'alias',
+        ),
+    );
+    return missing
+      ? [
+          {
+            ...issue,
+            key: locations[0].key,
+            keys: locations.map((segment) => segment.key),
+          },
+        ]
+      : [];
+  });
+  const retiredEntityIds = new Set(
+    issues
+      .filter(
+        (issue) =>
+          isGeneratedOrgUnitIssue(issue) &&
+          !retained.some((current) => current.id === issue.id),
+      )
+      .map((issue) => issue.entityId),
+  );
+  const entities = completeEntityOccurrences(
+    segments,
+    original.filter(
+      (entity) =>
+        !(
+          retiredEntityIds.has(entity.id) &&
+          entity.identity.startsWith('official:') &&
+          !entity.occurrences.length &&
+          !retained.some((issue) => issue.entityId === entity.id)
+        ),
+    ),
+  );
+  issues = retained;
   const order = new Map(segments.map((segment, index) => [segment.key, index]));
   const grouped = new Map<string, ReviewIssue>();
   for (const issue of issues) {
@@ -81,13 +176,14 @@ function normalizeReviewLocations(
           other.id !== entity.id &&
           normalizeSource(other.source) === normalizeSource(entity.source),
       )
-        ? segments
-            .filter((segment) =>
-              normalizeSource(segment.ko).includes(
-                normalizeSource(entity.source),
-              ),
-            )
-            .map((segment) => segment.key)
+        ? (ORG_UNITS.some((unit) => unit.ko === entity.source)
+            ? sourceLocations(entity.source)
+            : segments.filter((segment) =>
+                normalizeSource(segment.ko).includes(
+                  normalizeSource(entity.source),
+                ),
+              )
+          ).map((segment) => segment.key)
         : [];
     const keys = [
       ...new Set([
@@ -129,6 +225,7 @@ export function readArticleReview(value: unknown, segments: ReviewSegment[]) {
   const stored = toReviewEntities(value);
   if (stored.length || !Array.isArray(value))
     return normalizeReviewLocations(issues, stored, segments);
+  const locationsByUnit = orgUnitLocations(segments);
   const entities: ReviewEntity[] = [];
   const grouped = new Map<string, ReviewIssue>();
   for (const issue of issues) {
@@ -167,23 +264,22 @@ export function readArticleReview(value: unknown, segments: ReviewSegment[]) {
       source,
       canonicalEn: official?.en ?? (issue.resolved ? english : null),
       confirmed: !!official || issue.resolved,
-      occurrences: segments
-        .filter((segment) =>
-          normalizeSource(segment.ko).includes(normalizeSource(source)),
-        )
-        .flatMap((segment) =>
-          nameSpans(segment.en, english).map((span) => ({
-            ...span,
-            key: segment.key,
-            text: english,
-            role: 'name' as const,
-          })),
-        ),
+      occurrences: (official
+        ? (locationsByUnit.get(official.ko) ?? [])
+        : segments.filter((segment) =>
+            normalizeSource(segment.ko).includes(normalizeSource(source)),
+          )
+      ).flatMap((segment) =>
+        nameSpans(segment.en, english).map((span) => ({
+          ...span,
+          key: segment.key,
+          text: english,
+          role: 'name' as const,
+        })),
+      ),
     };
     if (official && english !== official.en) {
-      for (const segment of segments) {
-        if (!normalizeSource(segment.ko).includes(normalizeSource(source)))
-          continue;
+      for (const segment of locationsByUnit.get(official.ko) ?? []) {
         entity.occurrences.push(
           ...nameSpans(segment.en, official.en).map((span) => ({
             ...span,
@@ -217,11 +313,8 @@ export function readArticleReview(value: unknown, segments: ReviewSegment[]) {
       )
     )
       continue;
-    const occurrences = segments
-      .filter((segment) =>
-        normalizeSource(segment.ko).includes(normalizeSource(unit.ko)),
-      )
-      .flatMap((segment) =>
+    const occurrences = (locationsByUnit.get(unit.ko) ?? []).flatMap(
+      (segment) =>
         nameSpans(segment.en, unit.en)
           .filter(
             (span) =>
@@ -240,7 +333,7 @@ export function readArticleReview(value: unknown, segments: ReviewSegment[]) {
             text: unit.en,
             role: 'name' as const,
           })),
-      );
+    );
     if (occurrences.length)
       entities.push({
         id: stableId(`official:${unit.ko}`),

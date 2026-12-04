@@ -155,11 +155,20 @@ export class ReviewService {
       });
     // 명시한 확인 목록은 적용하고, 생략한 경우 수정된 위치의 확인 상태를 해제한다.
     const issueIds = new Set(article.reviewIssues.map((issue) => issue.id));
-    if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId)))
-      throw new BadRequestException({
-        code: 'REVIEW_ISSUE_INVALID',
-        message: '현재 기사에 없는 확인 필요 항목입니다.',
-      });
+    if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId))) {
+      // A tab opened before automatic checks were corrected can still submit
+      // retired IDs. They belong to this article and do not resolve active IDs.
+      const storedIds = await this.articles.storedReviewIssueIds(id);
+      if (
+        input.resolvedIssues.some(
+          (issueId) => !issueIds.has(issueId) && !storedIds.has(issueId),
+        )
+      )
+        throw new BadRequestException({
+          code: 'REVIEW_ISSUE_INVALID',
+          message: '현재 기사에 없는 확인 필요 항목입니다.',
+        });
+    }
     const changedKeys = new Set(
       reconciled.segments
         .filter(

@@ -207,6 +207,63 @@ describe('article translation lifecycle', () => {
       status: 'IN_REVIEW', // 확인 필요가 없으면 바로 검증 대기
     });
   });
+  it.each([false, true])(
+    'checks departments separately from research subject words (missing department: %s)',
+    async (missing) => {
+      const { service, article, prisma, llm } = setup();
+      article.contentBlocks = [
+        {
+          id: 'title',
+          type: 'title',
+          textKo: '화학과 박준우 교수 연구팀, 빛과 화학 정보를 연결',
+          textEn: null,
+        },
+        {
+          id: 'body',
+          type: 'paragraph',
+          textKo: '화학 자극과 물리학적 특성을 연구하고 박사학위를 받았다.',
+          textEn: null,
+        },
+        { type: 'image', imageId: 'photo' },
+      ];
+      article.images[0].captionKo = '화학 자극을 감지하는 소자';
+      llm.translate.mockResolvedValueOnce([
+        {
+          id: 'title',
+          textEn: missing
+            ? 'Professor Junwoo Park’s team links light and chemical information'
+            : 'Professor Junwoo Park of the Department of Chemistry links light and chemical information',
+          issues: [],
+        },
+        {
+          id: 'body',
+          textEn:
+            'The team studied chemical stimuli and physical properties and earned a doctorate.',
+          issues: [],
+        },
+        {
+          id: 'image:photo',
+          textEn: 'A device detecting chemical stimuli',
+          issues: [],
+        },
+      ]);
+      await service.translateArticle(article.id);
+      expect(llm.translate.mock.calls[0][1]).toEqual([
+        { ko: '화학', en: 'Chemistry' },
+      ]);
+      const saved = prisma.article.updateMany.mock.calls[1][0].data;
+      const issues = toReviewIssues(saved.reviewIssues);
+      expect(issues).toHaveLength(missing ? 1 : 0);
+      if (missing)
+        expect(issues[0]).toMatchObject({
+          key: 'text:title',
+          keys: ['text:title'],
+          source: '화학',
+          expected: 'Chemistry',
+        });
+      expect(saved.status).toBe(missing ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW');
+    },
+  );
   it('does not call the model when the article is already translating or approved', async () => {
     const { service, article, prisma, llm } = setup();
     prisma.article.updateMany.mockResolvedValueOnce({ count: 0 });
