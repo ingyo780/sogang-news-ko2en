@@ -4,7 +4,14 @@ import type { ReviewEdits } from "../api/articles";
 export interface ReviewDraft {
   texts: Record<string, string>;
   captions: Record<string, string>;
-  checks: string[];
+  resolved: string[]; // 확인 완료한 확인 필요 항목 ID
+}
+
+// 확인 필요 항목 중 아직 확인 완료하지 않은 것
+export function pendingIssues(article: Article, draft: ReviewDraft) {
+  return article.reviewIssues.filter(
+    (issue) => !draft.resolved.includes(issue.id),
+  );
 }
 
 export function articleTitle(article: Article): string {
@@ -62,15 +69,9 @@ export function createDraft(article: Article): ReviewDraft {
     captions: Object.fromEntries(
       article.images.map((image) => [image.id, image.captionEn || ""]),
     ),
-    checks: [
-      "APPROVED",
-      "PUBLISHING",
-      "PUBLISHED",
-      "UPLOAD_FAILED",
-      "UPLOAD_UNKNOWN",
-    ].includes(article.status)
-      ? reviewItems(article).map((item) => item.key)
-      : article.reviewChecks || [],
+    resolved: article.reviewIssues
+      .filter((issue) => issue.resolved)
+      .map((issue) => issue.id),
   };
 }
 
@@ -101,7 +102,7 @@ export function reviewEdits(article: Article, draft: ReviewDraft): ReviewEdits {
         ? []
         : [{ imageId: image.id, captionEn: draft.captions[image.id] }],
     ),
-    reviewChecks: draft.checks,
+    resolvedIssues: draft.resolved,
   };
 }
 
@@ -110,7 +111,7 @@ export function isDraftDirty(article: Article, draft: ReviewDraft): boolean {
   return (
     !!edits.blocks.length ||
     !!edits.captions.length ||
-    [...draft.checks].sort().join("|") !==
-      [...(article.reviewChecks || [])].sort().join("|")
+    [...draft.resolved].sort().join("|") !==
+      createDraft(article).resolved.sort().join("|")
   );
 }

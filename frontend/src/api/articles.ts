@@ -115,7 +115,7 @@ export function translateArticle(
 export interface ReviewEdits {
   blocks: { id: string; textEn: string }[];
   captions: { imageId: string; captionEn: string }[];
-  reviewChecks?: string[];
+  resolvedIssues?: string[]; // 확인 완료한 확인 필요 항목 ID 전체
 }
 
 export function saveReviewDraft(
