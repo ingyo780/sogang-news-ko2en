@@ -11,9 +11,10 @@ import {
   translateArticle,
 } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
-import type { Article } from "../types";
+import type { Article, ReviewEntity } from "../types";
 import ArticlePreview from "../components/ArticlePreview";
 import WorkspaceDialog from "../components/WorkspaceDialog";
+import ReviewIssueCard from "../components/ReviewIssueCard";
 import {
   articleTitle,
   createDraft,
@@ -22,6 +23,8 @@ import {
   pendingIssues,
   reviewEdits,
   reviewItems,
+  applyDraftChange,
+  draftReviewErrors,
 } from "../utils/reviewWorkspace";
 import type { ReviewDraft } from "../utils/reviewWorkspace";
 import { statusLabel } from "../utils/articleStatus";
@@ -88,7 +91,18 @@ function TranslationWorkspace({
   const [notice, setNotice] = useState("");
   const [activeKey, setActiveKey] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [dialog, setDialog] = useState<"preview" | "retranslate" | null>(null);
+  const [dialog, setDialog] = useState<
+    "preview" | "retranslate" | "names" | "guidelines" | null
+  >(null);
+  const [entityEditor, setEntityEditor] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+  const [undo, setUndo] = useState<{
+    articleId: string;
+    draft: ReviewDraft;
+    label: string;
+  } | null>(null);
   // 보기 설정은 헤더의 아이콘으로 연다 (Layout.tsx)
   const { viewSettingsOpen, setViewSettingsOpen } =
     useOutletContext<LayoutContext>();
@@ -111,6 +125,7 @@ function TranslationWorkspace({
   const acceptSaved = useCallback(
     (value: Article) => {
       updateArticle(value);
+      setUndo(null);
       setDrafts((current) => {
         const next = { ...current };
         delete next[value.id];
@@ -257,6 +272,10 @@ function TranslationWorkspace({
   const issues = article?.reviewIssues ?? [];
   const pending = article && draft ? pendingIssues(article, draft) : [];
   const issuesOf = (key: string) => issues.filter((issue) => issue.key === key);
+  const labelFor = (key: string) =>
+    items.find((item) => item.key === key)?.label ?? key;
+  const reviewErrors =
+    article && draft ? draftReviewErrors(article, draft) : [];
   // "다음 확인 필요" 버튼: 지금 보는 위치 다음의 미확인 문단으로 이동
   const pendingKeys = items
     .map((item) => item.key)
@@ -267,7 +286,10 @@ function TranslationWorkspace({
       (key) => items.findIndex((item) => item.key === key) > activeIndex,
     ) ?? pendingKeys[0];
   const complete =
-    !!items.length && items.every((item) => !item.missing) && !pending.length;
+    !!items.length &&
+    items.every((item) => !item.missing) &&
+    !pending.length &&
+    !reviewErrors.length;
   const hasEnglish = !!article?.contentBlocks.some(
     (block) => block.type !== "image" && block.textEn,
   );
@@ -299,11 +321,13 @@ function TranslationWorkspace({
         : `${statusLabel[article.status]} 상태라 수정과 검사 완료를 할 수 없습니다.`
       : missing
         ? `영문이 비어 있는 항목이 ${missing}개 있습니다. 수정에서 영문을 채우거나 재번역해 주세요.`
-        : !complete
-          ? `확인 필요 항목 ${remaining}개가 남았습니다. 영문 문단 아래의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
-          : issues.length
-            ? "확인 필요 항목을 모두 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다."
-            : "확인 필요 항목이 없습니다. 원문과 대조한 뒤 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
+        : reviewErrors.length
+          ? reviewErrors[0]
+          : !complete
+            ? `확인 필요 항목 ${remaining}개가 남았습니다. 영문 문단 아래의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
+            : issues.length
+              ? "확인 필요 항목을 모두 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다."
+              : "확인 필요 항목이 없습니다. 원문과 대조한 뒤 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
   // 알림은 잠깐 떴다가 4초 뒤 사라진다
   useEffect(() => {
     if (!notice) return;
@@ -322,6 +346,7 @@ function TranslationWorkspace({
 
   function mutateDraft(change: (draft: ReviewDraft) => ReviewDraft) {
     if (!article || !editable) return;
+    setUndo(null);
     setDrafts((current) => ({
       ...current,
       [article.id]: change(current[article.id] || createDraft(article)),
@@ -346,6 +371,8 @@ function TranslationWorkspace({
     pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
   function switchArticle(id: string) {
+    setUndo(null);
+    setEntityEditor(null);
     setActiveId(id);
     setActiveKey("");
     setError("");
@@ -355,9 +382,56 @@ function TranslationWorkspace({
     mutateDraft((current) => ({
       ...current,
       resolved: done
-        ? [...current.resolved, issueId]
+        ? [...new Set([...current.resolved, issueId])]
         : current.resolved.filter((id) => id !== issueId),
     }));
+  }
+  function completeAllIssues() {
+    if (!article || !draft || !pending.length) return;
+    mutateDraft((current) => ({
+      ...current,
+      resolved: issues.map((issue) => issue.id),
+    }));
+    setUndo({ articleId: article.id, draft, label: "전체 확인 완료" });
+    setNotice(
+      `${pending.length}개 항목을 확인 완료했습니다. 임시저장 또는 검사 완료로 저장하세요.`,
+    );
+  }
+  function openEntityEditor(entity: ReviewEntity) {
+    setEntityEditor({
+      id: entity.id,
+      value:
+        entity.canonicalEn ??
+        entity.occurrences.find((occurrence) => occurrence.role === "name")
+          ?.text ??
+        "",
+    });
+    setError("");
+  }
+  function applyEntityEdit() {
+    if (!article || !draft || !entityEditor) return;
+    try {
+      const next = applyDraftChange(article, draft, {
+        entityId: entityEditor.id,
+        textEn: entityEditor.value,
+      });
+      mutateDraft(() => next);
+      setUndo({ articleId: article.id, draft, label: "명칭 일괄 수정" });
+      if (editor)
+        setEditor({
+          ...editor,
+          value:
+            editor.type === "text"
+              ? next.texts[editor.id]
+              : next.captions[editor.id],
+        });
+      setEntityEditor(null);
+      setNotice(
+        "연결된 명칭을 함께 수정했습니다. 수정된 항목을 확인해 주세요.",
+      );
+    } catch (error) {
+      setError(messageOf(error));
+    }
   }
   async function save(approve: boolean) {
     if (!article || !draft || running.current) return;
@@ -472,16 +546,43 @@ function TranslationWorkspace({
     }
   }
   function applyEdit() {
-    if (!editor) return;
-    mutateDraft((current) => ({
-      ...current,
-      [editor.type === "text" ? "texts" : "captions"]: {
-        ...current[editor.type === "text" ? "texts" : "captions"],
-        [editor.id]: editor.value,
-      },
-    }));
-    setEditor(null);
+    if (!editor || !article || !draft) return;
+    try {
+      const next = applyDraftChange(article, draft, {
+        key: editor.key,
+        value: editor.value,
+      });
+      mutateDraft(() => next);
+      setUndo({ articleId: article.id, draft, label: "영문 수정" });
+      setEditor(null);
+      setError("");
+    } catch (error) {
+      setError(messageOf(error));
+    }
   }
+
+  const editorPreview = (() => {
+    if (!editor || !article || !draft) return null;
+    try {
+      const next = applyDraftChange(article, draft, {
+        key: editor.key,
+        value: editor.value,
+      });
+      return {
+        error: "",
+        changed: next.entities.filter(
+          (entity) =>
+            entity.canonicalEn !==
+            draft.entities.find((old) => old.id === entity.id)?.canonicalEn,
+        ),
+      };
+    } catch (error) {
+      return { error: messageOf(error), changed: [] };
+    }
+  })();
+  const editingEntity = draft?.entities.find(
+    (entity) => entity.id === entityEditor?.id,
+  );
 
   return (
     <main className="translation-workspace">
@@ -586,17 +687,35 @@ function TranslationWorkspace({
                     EN <span>영문 번역</span>
                   </h2>
                   <div className="language-heading-tools">
-                    {editable && (
-                      <span className="hint">문구를 누르면 수정</span>
-                    )}
+                    <span className="hint">
+                      확인 {issues.length - pending.length}/{issues.length}
+                    </span>
                     {nextPendingKey && (
                       <button
                         className="issue-jump"
                         onClick={() => jump(nextPendingKey)}
                       >
-                        확인 필요 {pending.length}개 · 다음 위치
+                        다음 확인 필요 ({pending.length})
                       </button>
                     )}
+                    <button
+                      disabled={!editable || busy || !pending.length}
+                      onClick={completeAllIssues}
+                    >
+                      전체 확인 완료
+                    </button>
+                    <button
+                      disabled={!draft.entities.length}
+                      onClick={() => setDialog("names")}
+                    >
+                      명칭 {draft.entities.length}개
+                    </button>
+                    <button
+                      aria-label="확인 필요 지침"
+                      onClick={() => setDialog("guidelines")}
+                    >
+                      지침
+                    </button>
                   </div>
                 </header>
               </div>
@@ -612,6 +731,9 @@ function TranslationWorkspace({
                   const item = items.find((item) => item.key === key)!;
                   const heading = `${blockIndex + 1}. ${item?.label}`;
                   const segmentIssues = issuesOf(key);
+                  const linkedIssues = issues.filter(
+                    (issue) => issue.key !== key && issue.keys?.includes(key),
+                  );
                   const segmentPending = segmentIssues.filter(
                     (issue) => !draft.resolved.includes(issue.id),
                   ).length;
@@ -735,35 +857,35 @@ function TranslationWorkspace({
                         {link}
                         {segmentIssues.length > 0 && (
                           <ul className="segment-issues" aria-label="확인 필요">
-                            {segmentIssues.map((issue) => {
-                              const done = draft.resolved.includes(issue.id);
-                              return (
-                                <li
-                                  key={issue.id}
-                                  className={done ? "is-resolved" : ""}
-                                >
-                                  <strong>
-                                    {done ? "✓ 확인 완료" : "⚠ 확인 필요"}
-                                  </strong>
-                                  <p>{issue.reason}</p>
-                                  <label className="inline-check">
-                                    <input
-                                      type="checkbox"
-                                      checked={done}
-                                      disabled={!editable || busy}
-                                      onChange={(event) =>
-                                        toggleIssue(
-                                          issue.id,
-                                          event.target.checked,
-                                        )
-                                      }
-                                    />{" "}
-                                    확인 완료
-                                  </label>
-                                </li>
-                              );
-                            })}
+                            {segmentIssues.map((issue) => (
+                              <ReviewIssueCard
+                                key={issue.id}
+                                issue={issue}
+                                entity={draft.entities.find(
+                                  (entity) => entity.id === issue.entityId,
+                                )}
+                                done={draft.resolved.includes(issue.id)}
+                                disabled={!editable || busy}
+                                labelFor={labelFor}
+                                onToggle={(done) => toggleIssue(issue.id, done)}
+                                onJump={jump}
+                                onEdit={openEntityEditor}
+                              />
+                            ))}
                           </ul>
+                        )}
+                        {linkedIssues.length > 0 && (
+                          <div className="linked-issues">
+                            {linkedIssues.map((issue) => (
+                              <button
+                                key={issue.id}
+                                onClick={() => jump(issue.key)}
+                              >
+                                {issue.source ?? "연결된 검토 항목"} · 최초
+                                위치: {labelFor(issue.key)}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </section>
                     </div>
@@ -784,6 +906,17 @@ function TranslationWorkspace({
               <button disabled={busy} onClick={() => setDialog("preview")}>
                 미리보기
               </button>
+              {undo?.articleId === article.id && (
+                <button
+                  disabled={busy || !editable}
+                  onClick={() => {
+                    mutateDraft(() => undo.draft);
+                    setNotice(`${undo.label}를 되돌렸습니다.`);
+                  }}
+                >
+                  되돌리기
+                </button>
+              )}
               <button
                 disabled={!canTranslate(article) || busy || !config?.configured}
                 onClick={() => {
@@ -799,6 +932,7 @@ function TranslationWorkspace({
                 <button
                   disabled={busy}
                   onClick={() => {
+                    setUndo(null);
                     setDrafts((current) => {
                       const next = { ...current };
                       delete next[article.id];
@@ -824,7 +958,8 @@ function TranslationWorkspace({
                   editable && !complete
                     ? missing
                       ? `영문이 비어 있는 항목이 ${missing}개 있습니다.`
-                      : `확인 필요 항목 ${remaining}개가 남았습니다.`
+                      : (reviewErrors[0] ??
+                        `확인 필요 항목 ${remaining}개가 남았습니다.`)
                     : undefined
                 }
                 onClick={() => save(true)}
@@ -858,17 +993,20 @@ function TranslationWorkspace({
               </button>
             </div>
             <div className="footer-help">
-              <span className="footer-count">
-                {issues.length
-                  ? `확인 필요 ${issues.length - pending.length}/${issues.length} 완료`
-                  : "확인 필요 없음"}
-              </span>
-              <span role="status">{footerHint}</span>
+              <details className="footer-guidance">
+                <summary>
+                  작업 안내
+                  {reviewErrors.length
+                    ? ` · 수정 필요 ${reviewErrors.length}건`
+                    : ""}
+                </summary>
+                <p role="status">{footerHint}</p>
+              </details>
             </div>
           </footer>
         </>
       )}
-      {editor && (
+      {editor && !entityEditor && (
         <WorkspaceDialog title={editor.label} onClose={() => setEditor(null)}>
           <h3>국문 원문</h3>
           <p className="editor-source">{editor.ko}</p>
@@ -896,16 +1034,188 @@ function TranslationWorkspace({
             수정 내용은 임시저장 또는 검사 완료 시 서버에 저장됩니다. 확인 필요
             항목은 문단 아래에서 확인 완료를 체크해 주세요.
           </p>
+          {draft?.entities
+            .filter((entity) =>
+              entity.occurrences.some(
+                (occurrence) => occurrence.key === editor.key,
+              ),
+            )
+            .map((entity) => (
+              <button
+                className="editor-entity"
+                key={entity.id}
+                onClick={() => openEntityEditor(entity)}
+              >
+                {entity.source} · 명칭 수정 (
+                {
+                  entity.occurrences.filter(
+                    (occurrence) => occurrence.role === "name",
+                  ).length
+                }
+                곳)
+              </button>
+            ))}
+          {editorPreview?.changed.map((entity) => (
+            <p className="hint" key={entity.id}>
+              {entity.source} → {entity.canonicalEn}: 연결된 명칭{" "}
+              {
+                entity.occurrences.filter(
+                  (occurrence) => occurrence.role === "name",
+                ).length
+              }
+              곳에 함께 적용됩니다.
+            </p>
+          ))}
+          {editorPreview?.error && (
+            <p className="error" role="alert">
+              {editorPreview.error}
+            </p>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
           <div className="dialog-actions">
             <button onClick={() => setEditor(null)}>취소</button>
             <button
               className="primary-button"
-              disabled={editor.required && !editor.value.trim()}
+              disabled={
+                (editor.required && !editor.value.trim()) ||
+                !!editorPreview?.error
+              }
               onClick={applyEdit}
             >
               수정 적용
             </button>
           </div>
+        </WorkspaceDialog>
+      )}
+      {entityEditor && editingEntity && (
+        <WorkspaceDialog
+          title={`${editingEntity.source} 명칭 수정`}
+          onClose={() => setEntityEditor(null)}
+        >
+          <label htmlFor="entity-editor">기사 전체에 적용할 영문 표기</label>
+          <input
+            id="entity-editor"
+            autoFocus
+            maxLength={1000}
+            value={entityEditor.value}
+            onChange={(event) =>
+              setEntityEditor({ ...entityEditor, value: event.target.value })
+            }
+          />
+          <p className="hint">
+            동일 대상으로 연결된 명칭{" "}
+            {
+              editingEntity.occurrences.filter(
+                (occurrence) => occurrence.role === "name",
+              ).length
+            }
+            곳에 적용합니다. 약칭과 주변 직함·소유격은 유지합니다.
+          </p>
+          <ul className="entity-location-list">
+            {[
+              ...new Set(
+                editingEntity.occurrences.map((occurrence) => occurrence.key),
+              ),
+            ].map((key) => (
+              <li key={key}>
+                {labelFor(key)}:{" "}
+                {[
+                  ...new Set(
+                    editingEntity.occurrences
+                      .filter((occurrence) => occurrence.key === key)
+                      .map((occurrence) => occurrence.text),
+                  ),
+                ].join(" / ")}
+              </li>
+            ))}
+          </ul>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button onClick={() => setEntityEditor(null)}>취소</button>
+            <button
+              className="primary-button"
+              disabled={!entityEditor.value.trim() || busy}
+              onClick={applyEntityEdit}
+            >
+              전체 위치에 적용
+            </button>
+          </div>
+        </WorkspaceDialog>
+      )}
+      {dialog === "names" && !entityEditor && draft && (
+        <WorkspaceDialog title="기사의 명칭" onClose={() => setDialog(null)}>
+          <p className="hint">
+            명칭을 수정하면 같은 대상으로 연결된 제목·본문·캡션의 표기가 함께
+            바뀝니다.
+          </p>
+          <ul className="entity-list">
+            {draft.entities.map((entity) => (
+              <li key={entity.id}>
+                <strong>{entity.source}</strong>
+                <p>
+                  {[
+                    ...new Set(
+                      entity.occurrences.map((occurrence) => occurrence.text),
+                    ),
+                  ].join(" / ") || entity.canonicalEn}
+                </p>
+                <span className="hint">
+                  {entity.occurrences.length}곳 ·{" "}
+                  {entity.confirmed ? "확정 표기 있음" : "표기 확인 필요"}
+                </span>{" "}
+                <button
+                  disabled={!editable || busy}
+                  onClick={() => openEntityEditor(entity)}
+                >
+                  명칭 수정
+                </button>
+              </li>
+            ))}
+          </ul>
+        </WorkspaceDialog>
+      )}
+      {dialog === "guidelines" && (
+        <WorkspaceDialog title="확인 필요 지침" onClose={() => setDialog(null)}>
+          <ul className="review-guidelines">
+            <li>
+              같은 기관·인물·명칭은 기사 전체에서 한 번만 표시하고 등장 위치를
+              연결합니다. 동명이인은 구분합니다.
+            </li>
+            <li>
+              공식 영문명을 용어집이나 원문에서 확인할 수 없을 때 명칭 표기를
+              검토합니다.
+            </li>
+            <li>
+              같은 대상의 영문 표기가 다르면 하나의 항목에서 통일합니다. 의도된
+              약칭은 보존합니다.
+            </li>
+            <li>
+              숫자·날짜·단위의 대응, 핵심 정보의 누락·추가, 주체·부정·수상
+              등급의 변화와 원문 모호성을 구체적인 근거와 함께 검토합니다.
+            </li>
+            <li>
+              일반 단어, 단순 문체 선호, 근거가 있는 표기는 확인 필요에서
+              제외합니다.
+            </li>
+            <li>
+              관련 문구를 수정하면 해당 확인 상태가 해제됩니다. 재번역에서는
+              확정한 명칭을 재사용하고 표기 충돌이 생기면 같은 항목을 다시
+              검토합니다.
+            </li>
+            <li>
+              전체 확인 완료는 현재 기사의 확인 항목을 체크합니다. 검사 완료와
+              게시는 각 버튼으로 진행합니다. 빈 번역과 명칭 불일치는 수정해야
+              검사 완료할 수 있습니다.
+            </li>
+          </ul>
         </WorkspaceDialog>
       )}
       {dialog === "preview" && working && (
@@ -970,7 +1280,8 @@ function TranslationWorkspace({
           />
           <p className="hint">
             수정 내용이 있으면 먼저 임시저장합니다. 새 번역이 성공하면 기존
-            번역을 교체하고 확인 필요 항목을 새로 만듭니다.
+            번역을 교체합니다. 확정한 명칭을 재사용하고, 같은 명칭의 확인 항목은
+            유지하며 변경된 부분을 다시 검토합니다.
           </p>
           {error && (
             <p role="alert" className="error">

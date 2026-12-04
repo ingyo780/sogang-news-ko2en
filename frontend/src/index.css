@@ -472,10 +472,26 @@ button.primary-button:disabled {
 /* Shared translation and human review workspace. */
 .app-shell-wide {
   max-width: 1640px;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.translation-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.translation-workspace > .article-switcher,
+.translation-workspace > .workspace-article-meta,
+.translation-workspace > .workspace-footer {
+  flex-shrink: 0;
 }
 .app-shell-wide .app-header {
   padding: 12px 0;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
 }
 .article-pager,
 .workspace-article-meta {
@@ -520,7 +536,8 @@ button.primary-button:disabled {
 /* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)이고 전체가 함께 스크롤된다 */
 .translation-grid {
   position: relative;
-  height: clamp(300px, calc(100dvh - 405px), 850px);
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid #d4dae2;
   border-radius: 6px;
@@ -556,8 +573,8 @@ button.primary-button:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  min-height: 64px;
-  padding: 16px 18px;
+  min-height: 48px;
+  padding: 8px 14px;
 }
 .language-heading h2 {
   margin: 0;
@@ -572,6 +589,90 @@ button.primary-button:disabled {
 }
 .language-heading .hint {
   font-size: 13px;
+}
+.language-heading-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.language-heading-tools button {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.language-heading h2 {
+  flex-shrink: 0;
+}
+.issue-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 8px;
+}
+.issue-actions button,
+.linked-issues button {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.issue-locations > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+.issue-locations summary,
+.footer-guidance summary {
+  cursor: pointer;
+}
+.linked-issues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.entity-list li {
+  padding: 12px 0;
+  border-bottom: 1px solid #d8dde3;
+}
+.entity-location-list,
+.review-guidelines {
+  list-style: disc;
+  padding-left: 22px;
+}
+.entity-location-list li,
+.review-guidelines li {
+  margin: 10px 0;
+}
+.editor-entity {
+  margin: 4px 6px 4px 0;
+  font-size: 13px;
+}
+.collection-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.collection-origin,
+.collection-status {
+  display: inline-block;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.collection-origin.database {
+  color: #24527a;
+  background: #eaf2fa;
+}
+.collection-origin.extracted {
+  color: #236342;
+  background: #eaf5ed;
+}
+.collection-status {
+  color: #606b77;
+  background: #eef0f2;
 }
 .translation-segment {
   min-width: 0;
@@ -702,18 +803,17 @@ button.issue-jump {
   font-size: 14px;
 }
 .workspace-footer {
-  position: sticky;
-  bottom: 0;
+  position: relative;
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
-  padding: 12px 16px;
-  margin-top: 16px;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  margin-top: 6px;
   border: 1px solid #d4dae2;
-  border-radius: 6px;
+  border-radius: 6px 6px 0 0;
   background: #fff;
   box-shadow: 0 -4px 15px #20252b08;
 }
@@ -755,13 +855,25 @@ button.publish-button:disabled {
   border-color: #bbc2ca;
 }
 .footer-help {
-  flex-basis: 100%;
+  flex-basis: auto;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
   color: #606b77;
   font-size: 14px;
+}
+.footer-guidance > p {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: min(520px, 100%);
+  padding: 12px 16px;
+  margin: 0;
+  border: 1px solid #d4dae2;
+  border-radius: 6px;
+  background: white;
+  box-shadow: 0 -4px 15px #20252b10;
 }
 .footer-count {
   color: var(--brand-dark);
@@ -930,11 +1042,15 @@ button.publish-button:disabled {
 }
 @media (max-width: 760px) {
   .translation-grid {
-    height: 65dvh;
-    min-height: 350px;
+    min-height: 0;
   }
   .workspace-footer {
-    position: static;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .workspace-footer button {
+    padding: 6px 8px;
+    font-size: 13px;
   }
   .workspace-article-meta > .hint {
     margin-left: 0;

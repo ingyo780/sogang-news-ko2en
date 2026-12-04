@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArticleSummary } from "../types";
+import type { CollectedArticle } from "../types";
+import { statusLabel } from "../utils/articleStatus";
 
 interface Props {
-  articles: ArticleSummary[];
+  articles: CollectedArticle[];
   selectedUrls: string[];
   highlightedId: string | null;
   onToggle: (url: string) => void;
@@ -97,6 +98,18 @@ export default function ArticleList({
                   </span>
                   <span className="hint">
                     원문 등록일: {registeredDate(article.publishedAt)}
+                  </span>
+                  <span className="collection-badges">
+                    <span
+                      className={`collection-origin ${article.collectionOrigin}`}
+                    >
+                      {article.collectionOrigin === "database"
+                        ? "기존 기사 · DB에서 불러옴"
+                        : "새로 추출함"}
+                    </span>
+                    <span className="collection-status">
+                      {statusLabel[article.status]}
+                    </span>
                   </span>
                 </span>
               </label>

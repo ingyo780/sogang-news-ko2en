@@ -62,14 +62,14 @@ console.log(
 const translated = await api(`articles/${article.id}/translate`, {
   method: 'POST',
 });
-// 확인 필요 항목이 있으면 NEEDS_CONFIRMATION, 없으면 IN_REVIEW
+// 미확인 항목이 있으면 NEEDS_CONFIRMATION, 없으면 IN_REVIEW
 assert.equal(
   translated.status,
-  translated.reviewIssues.length ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
+  translated.reviewIssues.some((issue) => !issue.resolved) ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
 );
 assert.ok(
   translated.reviewIssues.every(
-    (issue) => !issue.resolved && /^(text|image):/.test(issue.key),
+    (issue) => typeof issue.resolved === 'boolean' && /^(text|image):/.test(issue.key),
   ),
 );
 assert.deepEqual(

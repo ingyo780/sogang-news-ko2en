@@ -1,10 +1,15 @@
-import type { Article } from "../types";
+import type { Article, ReviewEntity } from "../types";
 import type { ReviewEdits } from "../api/articles";
+import {
+  applyEntityChanges,
+  entityReviewErrors,
+} from "../../../backend/src/review/entity-operations.ts";
 
 export interface ReviewDraft {
   texts: Record<string, string>;
   captions: Record<string, string>;
   resolved: string[]; // 확인 완료한 확인 필요 항목 ID
+  entities: ReviewEntity[];
 }
 
 // 확인 필요 항목 중 아직 확인 완료하지 않은 것
@@ -72,12 +77,18 @@ export function createDraft(article: Article): ReviewDraft {
     resolved: article.reviewIssues
       .filter((issue) => issue.resolved)
       .map((issue) => issue.id),
+    entities: structuredClone(article.reviewEntities ?? []),
   };
 }
 
 export function draftArticle(article: Article, draft: ReviewDraft): Article {
   return {
     ...article,
+    reviewEntities: draft.entities,
+    reviewIssues: article.reviewIssues.map((issue) => ({
+      ...issue,
+      resolved: draft.resolved.includes(issue.id),
+    })),
     contentBlocks: article.contentBlocks.map((block) =>
       block.type === "image"
         ? block
@@ -103,6 +114,13 @@ export function reviewEdits(article: Article, draft: ReviewDraft): ReviewEdits {
         : [{ imageId: image.id, captionEn: draft.captions[image.id] }],
     ),
     resolvedIssues: draft.resolved,
+    entityEdits: draft.entities.flatMap((entity) =>
+      entity.canonicalEn &&
+      entity.canonicalEn !==
+        article.reviewEntities?.find((old) => old.id === entity.id)?.canonicalEn
+        ? [{ id: entity.id, textEn: entity.canonicalEn }]
+        : [],
+    ),
   };
 }
 
@@ -111,7 +129,74 @@ export function isDraftDirty(article: Article, draft: ReviewDraft): boolean {
   return (
     !!edits.blocks.length ||
     !!edits.captions.length ||
+    !!edits.entityEdits?.length ||
     [...draft.resolved].sort().join("|") !==
       createDraft(article).resolved.sort().join("|")
+  );
+}
+
+export function applyDraftChange(
+  article: Article,
+  draft: ReviewDraft,
+  edit: { key?: string; value?: string; entityId?: string; textEn?: string },
+): ReviewDraft {
+  const before = reviewItems(draftArticle(article, draft)).map((item) => ({
+    key: item.key,
+    ko: item.ko,
+    en: item.en,
+  }));
+  const after = before.map((segment) =>
+    segment.key === edit.key ? { ...segment, en: edit.value ?? "" } : segment,
+  );
+  const result = applyEntityChanges(
+    before,
+    after,
+    draft.entities,
+    edit.entityId ? [{ id: edit.entityId, textEn: edit.textEn ?? "" }] : [],
+  );
+  const changedKeys = new Set(
+    result.segments
+      .filter(
+        (segment) =>
+          before.find((old) => old.key === segment.key)?.en !== segment.en,
+      )
+      .map((segment) => segment.key),
+  );
+  return {
+    ...draft,
+    texts: Object.fromEntries(
+      result.segments
+        .filter((segment) => segment.key.startsWith("text:"))
+        .map((segment) => [segment.key.slice(5), segment.en]),
+    ),
+    captions: {
+      ...draft.captions,
+      ...Object.fromEntries(
+        result.segments
+          .filter((segment) => segment.key.startsWith("image:"))
+          .map((segment) => [segment.key.slice(6), segment.en]),
+      ),
+    },
+    entities: result.entities,
+    resolved: draft.resolved.filter(
+      (id) =>
+        !article.reviewIssues.some(
+          (issue) =>
+            issue.id === id &&
+            (issue.keys ?? [issue.key]).some((key) => changedKeys.has(key)),
+        ),
+    ),
+  };
+}
+
+export function draftReviewErrors(article: Article, draft: ReviewDraft) {
+  return entityReviewErrors(
+    reviewItems(draftArticle(article, draft)).map((item) => ({
+      key: item.key,
+      ko: item.ko,
+      en: item.en,
+    })),
+    draft.entities,
+    article.reviewIssues,
   );
 }

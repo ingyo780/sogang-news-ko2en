@@ -8,6 +8,13 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { publicationSnapshot } from '../publication/publication-content.js';
 import type { ApproveArticleDto } from './dto/approve-article.dto.js';
 import { isContentBlocks } from '../articles/validation/content-blocks.validator.js';
+import { articleSegments } from './review-metadata.js';
+import {
+  applyEntityChanges,
+  entityReviewErrors,
+  normalizeName,
+} from './entity-operations.js';
+import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
 
 @Injectable()
 export class ReviewService {
@@ -70,34 +77,157 @@ export class ReviewService {
         edit.captionEn.trim() || null,
       ]),
     );
-    const contentBlocks = article.contentBlocks.map((block) =>
+    let baseline;
+    try {
+      baseline = applyEntityChanges(
+        articleSegments(article),
+        articleSegments(article),
+        article.reviewEntities ?? [],
+        input.entityEdits ?? [],
+      );
+    } catch (error) {
+      throw new BadRequestException({
+        code: 'REVIEW_ENTITY_INVALID',
+        message:
+          error instanceof Error
+            ? error.message
+            : '명칭 수정 내용을 확인해 주세요.',
+      });
+    }
+    const baselineTexts = new Map(
+      baseline.segments.map((segment) => [segment.key, segment.en]),
+    );
+    let contentBlocks = article.contentBlocks.map((block) =>
       block.type === 'image'
         ? block
-        : { ...block, textEn: texts.get(block.id) ?? block.textEn },
+        : {
+            ...block,
+            textEn:
+              texts.get(block.id) ??
+              baselineTexts.get(`text:${block.id}`) ??
+              block.textEn,
+          },
     );
-    const images = article.images.map((image) =>
+    let images = article.images.map((image) =>
       captions.has(image.id)
         ? { ...image, captionEn: captions.get(image.id)! }
-        : image,
+        : {
+            ...image,
+            captionEn:
+              baselineTexts.get(`image:${image.id}`) ?? image.captionEn,
+          },
     );
-    if (!isContentBlocks(contentBlocks))
+    let reconciled;
+    try {
+      reconciled = applyEntityChanges(
+        baseline.segments,
+        articleSegments({ contentBlocks, images }),
+        baseline.entities,
+      );
+    } catch (error) {
+      throw new BadRequestException({
+        code: 'REVIEW_ENTITY_INVALID',
+        message:
+          error instanceof Error
+            ? error.message
+            : '명칭 수정 내용을 확인해 주세요.',
+      });
+    }
+    const segmentTexts = new Map(
+      reconciled.segments.map((segment) => [segment.key, segment.en]),
+    );
+    contentBlocks = contentBlocks.map((block) =>
+      block.type === 'image'
+        ? block
+        : { ...block, textEn: segmentTexts.get(`text:${block.id}`) || null },
+    );
+    images = images.map((image) => ({
+      ...image,
+      captionEn: segmentTexts.get(`image:${image.id}`)?.trim() || null,
+    }));
+    if (
+      !isContentBlocks(contentBlocks) ||
+      images.some((image) => (image.captionEn?.length ?? 0) > 10000)
+    )
       throw new BadRequestException({
         code: 'REVIEW_EDIT_INVALID',
         message: '기사 문구의 길이와 형식을 확인해 주세요.',
       });
-    // 확인 필요 항목: 보낸 ID 목록을 '확인 완료'로 저장한다. 목록을 안 보내면 저장된 상태 유지
+    // 명시한 확인 목록은 적용하고, 생략한 경우 수정된 위치의 확인 상태를 해제한다.
     const issueIds = new Set(article.reviewIssues.map((issue) => issue.id));
     if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId)))
       throw new BadRequestException({
         code: 'REVIEW_ISSUE_INVALID',
         message: '현재 기사에 없는 확인 필요 항목입니다.',
       });
-    const reviewIssues = article.reviewIssues.map((issue) => ({
-      ...issue,
-      resolved: input.resolvedIssues
-        ? input.resolvedIssues.includes(issue.id)
-        : issue.resolved,
-    }));
+    const changedKeys = new Set(
+      reconciled.segments
+        .filter(
+          (segment) =>
+            articleSegments(article).find((old) => old.key === segment.key)
+              ?.en !== segment.en,
+        )
+        .map((segment) => segment.key),
+    );
+    const reviewIssues = article.reviewIssues.map((issue) => {
+      const entity = reconciled.entities.find(
+        (entry) => entry.id === issue.entityId,
+      );
+      return {
+        ...issue,
+        resolved: input.resolvedIssues
+          ? input.resolvedIssues.includes(issue.id)
+          : issue.resolved &&
+            !(issue.keys ?? [issue.key]).some((key) => changedKeys.has(key)),
+        ...(entity
+          ? {
+              translation: [
+                ...new Set(
+                  entity.occurrences
+                    .filter((occurrence) => occurrence.role === 'name')
+                    .map((occurrence) => occurrence.text),
+                ),
+              ].join(' / '),
+              keys: [
+                ...new Set([
+                  ...(issue.keys ?? [issue.key]),
+                  ...entity.occurrences.map((occurrence) => occurrence.key),
+                ]),
+              ],
+              ...(entity.canonicalEn ? { expected: entity.canonicalEn } : {}),
+            }
+          : {}),
+      };
+    });
+    for (const entity of reconciled.entities) {
+      if (
+        !reviewIssues.some(
+          (issue) => issue.entityId === entity.id && issue.resolved,
+        )
+      )
+        continue;
+      const names = entity.occurrences.filter(
+        (occurrence) => occurrence.role === 'name',
+      );
+      if (
+        names.length &&
+        new Set(names.map((occurrence) => normalizeName(occurrence.text)))
+          .size === 1
+      ) {
+        entity.canonicalEn ??= names[0].text;
+        entity.confirmed = true;
+      }
+    }
+    const entityErrors = entityReviewErrors(
+      reconciled.segments,
+      reconciled.entities,
+      reviewIssues,
+    );
+    if (approve && entityErrors.length)
+      throw new ConflictException({
+        code: 'REVIEW_ENTITY_INCONSISTENT',
+        message: entityErrors[0],
+      });
     const unresolved = reviewIssues.filter((issue) => !issue.resolved).length;
     if (approve && unresolved)
       throw new ConflictException({
@@ -127,13 +257,13 @@ export class ReviewService {
           contentBlocks,
           status: approve
             ? 'APPROVED'
-            : unresolved
+            : unresolved || entityErrors.length
               ? 'NEEDS_CONFIRMATION'
               : 'IN_REVIEW',
           contentVersion: version,
           reviewedVersion: approve ? version : null,
           reviewedAt: approve ? reviewedAt : null,
-          reviewIssues,
+          reviewIssues: storeReviewMetadata(reviewIssues, reconciled.entities),
           updatedAt: new Date(
             Math.max(Date.now(), new Date(article.updatedAt).getTime() + 1),
           ),
@@ -145,10 +275,15 @@ export class ReviewService {
           message:
             '기사 내용이 변경되었습니다. 최신 결과를 불러와 다시 검증해 주세요.',
         });
-      for (const edit of input.captions) {
+      for (const image of images) {
+        if (
+          image.captionEn ===
+          article.images.find((original) => original.id === image.id)?.captionEn
+        )
+          continue;
         await tx.articleImage.update({
-          where: { articleId_id: { articleId: id, id: edit.imageId } },
-          data: { captionEn: captions.get(edit.imageId) ?? null },
+          where: { articleId_id: { articleId: id, id: image.id } },
+          data: { captionEn: image.captionEn },
         });
       }
     });

@@ -14,6 +14,9 @@ export class CollectionController {
   ) {
     const result = await this.collection.collect(input.url);
     response.status(result.created ? 201 : 200);
-    return result.article;
+    return {
+      ...result.article,
+      collectionOrigin: result.created ? 'extracted' : 'database',
+    };
   }
 }

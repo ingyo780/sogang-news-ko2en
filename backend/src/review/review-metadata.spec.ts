@@ -1,0 +1,347 @@
+import {
+  buildTranslationReview,
+  readArticleReview,
+} from './review-metadata.js';
+import {
+  storeReviewMetadata,
+  toReviewEntities,
+  toReviewIssues,
+} from '../articles/validation/review-issues.validator.js';
+import type { TranslatedItem } from '../translation/llm.client.js';
+import type { ReviewIssue } from '../articles/article.types.js';
+import type { ReviewSegment } from './entity-operations.js';
+import { randomUUID } from 'node:crypto';
+
+function result(): TranslatedItem[] {
+  return ['title', 'body', 'image:photo'].map((id) => ({
+    id,
+    textEn: 'Hong Gil-dong attended.',
+    issues: [],
+    entities: [
+      {
+        entityKey: 'hong-professor',
+        kind: 'person',
+        source: '홍길동',
+        translation: 'Hong Gil-dong',
+        occurrence: 0,
+        role: 'name',
+        reason: '"홍길동"의 공식 영문 표기를 확인해 주세요.',
+      },
+    ],
+  }));
+}
+
+describe('article-wide review metadata', () => {
+  function article551452() {
+    const school =
+      '‘영문학부’는 ‘School of English Literature’로 옮겼으나, 학부의 공식 영문 명칭을 확인해야 합니다.';
+    const person =
+      '‘유원호’는 ‘Wonho Yoo’로 옮겼으나, 본인이 사용하는 영문 표기를 확인해야 합니다.';
+    const segments: ReviewSegment[] = [
+      {
+        key: 'text:title',
+        ko: '영문학부 유원호 교수 저서',
+        en: 'Professor Wonho Yoo of the School of English Literature’s book',
+      },
+      {
+        key: 'image:photo1',
+        ko: '▲ 영문학부 유원호 교수',
+        en: 'Professor Wonho Yoo of the School of English Literature',
+      },
+      {
+        key: 'text:body1',
+        ko: '본교 영문학부 유원호 교수의 저서',
+        en: 'A book by Professor Wonho Yoo of the School of English Literature',
+      },
+      {
+        key: 'text:agency',
+        ko: '한국출판문화산업진흥원이 주관한다.',
+        en: 'Run by the Publication Industry Promotion Agency of Korea.',
+      },
+      {
+        key: 'text:body2',
+        ko: '유원호 교수는 연구했다.',
+        en: 'Professor Wonho Yoo conducted the research.',
+      },
+      {
+        key: 'text:body3',
+        ko: '유원호 교수는 소감을 밝혔다.',
+        en: 'Professor Wonho Yoo commented on the selection.',
+      },
+      {
+        key: 'image:photo2',
+        ko: '▲ 영문학부 유원호 교수의 저서',
+        en: 'A book by Professor Wonho Yoo of the School of English Literature',
+      },
+      {
+        key: 'text:body4',
+        ko: '한편 유원호 교수는 선정된 바 있다.',
+        en: 'Professor Wonho Yoo was also selected.',
+      },
+      {
+        key: 'text:body5',
+        ko: '당시 유원호 교수는 소감을 밝혔다.',
+        en: 'Professor Wonho Yoo commented on that selection.',
+      },
+      {
+        key: 'image:photo3',
+        ko: '▲ 영문학부 유원호 교수의 저서',
+        en: 'A book by Professor Wonho Yoo of the School of English Literature',
+      },
+    ];
+    const issues: ReviewIssue[] = [
+      ...segments.filter((segment) => segment.key.startsWith('text:')),
+      ...segments.filter((segment) => segment.key.startsWith('image:')),
+    ].flatMap((segment) => [
+      ...(segment.ko.includes('영문학부')
+        ? [
+            {
+              id: randomUUID(),
+              key: segment.key,
+              reason: school,
+              resolved: false,
+            },
+          ]
+        : []),
+      ...(segment.ko.includes('유원호')
+        ? [
+            {
+              id: randomUUID(),
+              key: segment.key,
+              reason: person,
+              resolved: false,
+            },
+          ]
+        : []),
+      ...(segment.ko.includes('한국출판문화산업진흥원')
+        ? [
+            {
+              id: randomUUID(),
+              key: segment.key,
+              reason:
+                '‘한국출판문화산업진흥원’은 ‘Publication Industry Promotion Agency of Korea’로 옮겼으나, 기관의 공식 영문 명칭을 확인해야 합니다.',
+              resolved: false,
+            },
+          ]
+        : []),
+    ]);
+    return { segments, issues };
+  }
+
+  it('regression 551452: combines 15 saved curly-quoted warnings into three checks at first occurrences', () => {
+    const { segments, issues } = article551452();
+    const before = structuredClone(issues);
+    expect(issues).toHaveLength(15);
+    const review = readArticleReview(issues, segments);
+    expect(review.issues).toHaveLength(3);
+    for (const [source, occurrences] of [
+      ['영문학부', 5],
+      ['유원호', 9],
+    ] as const) {
+      const matching = review.issues.filter((issue) => issue.source === source);
+      expect(matching).toHaveLength(1);
+      expect(matching[0].key).toBe('text:title');
+      const entity = review.entities.find(
+        (entry) => entry.id === matching[0].entityId,
+      )!;
+      expect(entity.source).toBe(source);
+      expect(entity.occurrences).toHaveLength(occurrences);
+      expect(matching[0].keys).toEqual(
+        segments
+          .filter((segment) => segment.ko.includes(source))
+          .map((segment) => segment.key),
+      );
+    }
+    expect(
+      review.issues.find((issue) => issue.source === '한국출판문화산업진흥원')
+        ?.key,
+    ).toBe('text:agency');
+    expect(issues).toEqual(before);
+    expect(
+      readArticleReview(
+        storeReviewMetadata(review.issues, review.entities),
+        segments,
+      ),
+    ).toEqual(review);
+  });
+
+  it.each([
+    ['‘', '’'],
+    ['“', '”'],
+    ['"', '"'],
+    ["'", "'"],
+    ['「', '」'],
+    ['『', '』'],
+  ])(
+    'recognizes %s %s and anchors late warnings to the first source paragraph',
+    (open, close) => {
+      const segments = [
+        { key: 'text:intro', ko: '학내 소식', en: 'Campus news' },
+        { key: 'text:first', ko: '유원호 교수', en: 'Professor Wonho Yoo' },
+        {
+          key: 'text:later',
+          ko: '유원호 교수의 소감',
+          en: 'Professor Wonho Yoo commented.',
+        },
+      ];
+      const review = readArticleReview(
+        [
+          {
+            id: randomUUID(),
+            key: 'text:later',
+            reason: `${open}유원호${close}는 ${open}Wonho Yoo${close}로 옮겼으나 표기를 확인해야 합니다.`,
+            resolved: false,
+          },
+        ],
+        segments,
+      );
+      expect(review.issues).toHaveLength(1);
+      expect(review.issues[0]).toMatchObject({
+        key: 'text:first',
+        keys: ['text:first', 'text:later'],
+        source: '유원호',
+      });
+    },
+  );
+
+  it('normalizes stored structured metadata too, with one checkbox per entity at its first source position', () => {
+    const { segments, issues } = article551452();
+    const review = readArticleReview(issues, segments);
+    const person = review.entities.find(
+      (entity) => entity.source === '유원호',
+    )!;
+    const warning = review.issues.find(
+      (issue) => issue.entityId === person.id,
+    )!;
+    const stored = storeReviewMetadata(
+      [
+        { ...warning, key: 'text:body5', keys: ['text:body5'] },
+        {
+          ...warning,
+          id: randomUUID(),
+          key: 'image:photo3',
+          keys: ['image:photo3'],
+        },
+      ],
+      [person],
+    );
+    const normalized = readArticleReview(stored, segments);
+    expect(normalized.issues).toHaveLength(1);
+    expect(normalized.issues[0].key).toBe('text:title');
+    expect(normalized.issues[0].keys).toHaveLength(9);
+  });
+
+  it('creates one name issue for repeated warnings across title, body and caption', () => {
+    const review = buildTranslationReview(result(), [], [], [], []);
+    expect(review.entities).toHaveLength(1);
+    expect(review.entities[0].occurrences).toHaveLength(3);
+    expect(review.issues).toHaveLength(1);
+    expect(review.issues[0]).toMatchObject({
+      key: 'text:title',
+      keys: ['text:title', 'text:body', 'image:photo'],
+      resolved: false,
+    });
+    expect(review.issues[0].reason.split('\n')).toHaveLength(1);
+    const stored = storeReviewMetadata(review.issues, review.entities);
+    expect(toReviewEntities(stored)).toEqual(review.entities);
+    expect(toReviewIssues(stored)).toEqual(review.issues);
+  });
+  it('preserves the same issue and confirmed spelling on a matching retranslation', () => {
+    const first = buildTranslationReview(result(), [], [], [], []);
+    first.issues[0].resolved = true;
+    first.entities[0].confirmed = true;
+    first.entities[0].canonicalEn = 'Hong Gil-dong';
+    const next = buildTranslationReview(
+      result(),
+      [],
+      first.issues,
+      first.entities,
+      [],
+    );
+    expect(next.entities[0].id).toBe(first.entities[0].id);
+    expect(next.issues[0]).toMatchObject({
+      id: first.issues[0].id,
+      resolved: true,
+    });
+  });
+  it('reopens the existing issue when retranslation conflicts with the confirmed name', () => {
+    const first = buildTranslationReview(result(), [], [], [], []);
+    first.issues[0].resolved = true;
+    first.entities[0].confirmed = true;
+    first.entities[0].canonicalEn = 'Gildong Hong';
+    const next = buildTranslationReview(
+      result(),
+      [],
+      first.issues,
+      first.entities,
+      [],
+    );
+    expect(next.issues).toHaveLength(1);
+    expect(next.issues[0]).toMatchObject({
+      id: first.issues[0].id,
+      resolved: false,
+      expected: 'Gildong Hong',
+    });
+  });
+  it('keeps homonyms distinct when their identities differ', () => {
+    const items = result().slice(0, 2);
+    items[1].entities![0].entityKey = 'hong-student';
+    const review = buildTranslationReview(items, [], [], [], []);
+    expect(review.entities).toHaveLength(2);
+    expect(review.issues).toHaveLength(2);
+  });
+  it('does not flag a confirmed glossary name or its intentional abbreviation', () => {
+    const items = result();
+    items[2].textEn = 'HG attended.';
+    items[2].entities![0].translation = 'HG';
+    items[2].entities![0].role = 'alias';
+    const review = buildTranslationReview(
+      items,
+      [{ ko: '홍길동', en: 'Hong Gil-dong' }],
+      [],
+      [],
+      [],
+    );
+    expect(review.issues).toHaveLength(0);
+    expect(review.entities[0].canonicalEn).toBe('Hong Gil-dong');
+  });
+  it('groups repeated legacy name warnings and connects their locations without retranslating', () => {
+    const original = [
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        key: 'text:title',
+        reason: '"홍길동"을 "Hong Gil-dong"으로 옮겼습니다. 확인 필요',
+        resolved: true,
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        key: 'text:body',
+        reason: '"홍길동"을 "Hong Gil-dong"으로 옮겼습니다. 확인 필요',
+        resolved: false,
+      },
+    ];
+    const segments = ['title', 'body'].map((id) => ({
+      key: `text:${id}`,
+      ko: '홍길동',
+      en: 'Hong Gil-dong attended.',
+    }));
+    const review = readArticleReview(original, segments);
+    expect(review.issues).toHaveLength(1);
+    expect(review.issues[0]).toMatchObject({
+      id: original[0].id,
+      resolved: false,
+      keys: ['text:title', 'text:body'],
+    });
+    expect(review.entities[0].occurrences).toHaveLength(2);
+  });
+  it('retains legacy non-name warnings and stable IDs for previously confirmed official names', () => {
+    const segments = [
+      { key: 'text:title', ko: '발전홍보팀', en: 'Office of Public Affairs' },
+    ];
+    const first = readArticleReview([], segments);
+    expect(first.entities[0].id).toBe(
+      readArticleReview([], segments).entities[0].id,
+    );
+    expect(first.entities[0].canonicalEn).toBe('Office of Public Affairs');
+  });
+});

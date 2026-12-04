@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { collectArticle } from "../api/articles";
 import ArticleList from "../components/ArticleList";
 import TranslationPanel from "../components/TranslationPanel";
-import type { ArticleSummary } from "../types";
+import type { CollectedArticle } from "../types";
 import { normalizeArticleUrl } from "../utils/articleUrl";
 
 function MainPage() {
@@ -11,7 +11,7 @@ function MainPage() {
   const [url, setUrl] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [articles, setArticles] = useState<ArticleSummary[]>([]);
+  const [articles, setArticles] = useState<CollectedArticle[]>([]);
   const [selectedUrls, setSelectedUrls] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
@@ -50,7 +50,11 @@ function MainPage() {
           : [...current, article],
       );
       setHighlightedId(article.id);
-      setNotice("기사를 가져왔습니다. 번역할 기사를 선택해 주세요.");
+      setNotice(
+        article.collectionOrigin === "database"
+          ? "이미 추출된 기사입니다. DB에 저장된 기사와 현재 작업 상태를 불러왔습니다."
+          : "새 기사를 추출해 저장했습니다. 번역할 기사를 선택해 주세요.",
+      );
     } catch (error) {
       setError(
         `${error instanceof Error ? error.message : "기사 수집에 실패했습니다."} 입력한 URL을 확인한 후 다시 시도해 주세요.`,

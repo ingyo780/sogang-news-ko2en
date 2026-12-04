@@ -4,6 +4,7 @@ import type {
   ArticleStatus,
   ArticleSummary,
   Publication,
+  CollectedArticle,
 } from "../types";
 
 export interface TranslationConfiguration {
@@ -89,14 +90,18 @@ export async function getArticles(
 export function getArticle(id: string): Promise<Article> {
   return request(`/api/articles/${encodeURIComponent(id)}`);
 }
-export async function collectArticle(url: string): Promise<ArticleSummary> {
-  return summarizeArticle(
-    await request<Article>("/api/articles/collect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    }),
-  );
+export async function collectArticle(url: string): Promise<CollectedArticle> {
+  const result = await request<
+    Article & { collectionOrigin: CollectedArticle["collectionOrigin"] }
+  >("/api/articles/collect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  return {
+    ...summarizeArticle(result),
+    collectionOrigin: result.collectionOrigin,
+  };
 }
 export function getTranslationConfiguration(): Promise<TranslationConfiguration> {
   return request("/api/translation/config");
@@ -116,6 +121,7 @@ export interface ReviewEdits {
   blocks: { id: string; textEn: string }[];
   captions: { imageId: string; captionEn: string }[];
   resolvedIssues?: string[]; // 확인 완료한 확인 필요 항목 ID 전체
+  entityEdits?: { id: string; textEn: string }[];
 }
 
 export function saveReviewDraft(

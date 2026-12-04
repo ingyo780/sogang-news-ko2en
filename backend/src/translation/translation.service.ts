@@ -1,16 +1,17 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import type { ArticleStatus } from '../generated/prisma/client.js';
 import { ArticlesService } from '../articles/articles.service.js';
-import type {
-  ArticleResponse,
-  ReviewIssue,
-} from '../articles/article.types.js';
+import type { ArticleResponse } from '../articles/article.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LlmClient } from './llm.client.js';
 import type { GlossaryEntry, TranslationItem } from './llm.client.js';
 import { ORG_UNITS } from './org-units.js';
 import type { TranslateArticleDto } from './dto/translate-article.dto.js';
+import {
+  articleSegments,
+  buildTranslationReview,
+} from '../review/review-metadata.js';
+import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -35,7 +36,7 @@ function pickOrgUnits(texts: string[]): GlossaryEntry[] {
   return ORG_UNITS.filter((unit) => {
     const name = normalize(unit.ko);
     return normalized.some((text) => text.includes(name));
-  });
+  }).map((unit) => ({ ...unit }));
 }
 
 // 영문은 대소문자, 띄어쓰기, 굽은 따옴표 차이를 무시하고 비교한다
@@ -123,6 +124,18 @@ export class TranslationService {
 
     // 3. 직제기구표에서 이 기사에 나오는 부서명을 골라 같이 보낸다.
     const glossary = pickOrgUnits(items.map((item) => item.textKo));
+    for (const entity of article.reviewEntities ?? []) {
+      if (!entity.confirmed || !entity.canonicalEn) continue;
+      if (
+        (article.reviewEntities ?? []).filter(
+          (other) => other.source === entity.source,
+        ).length > 1
+      )
+        continue;
+      const existing = glossary.find((entry) => entry.ko === entity.source);
+      if (existing) existing.en = entity.canonicalEn;
+      else glossary.push({ ko: entity.source, en: entity.canonicalEn });
+    }
     this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
 
     // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
@@ -131,6 +144,7 @@ export class TranslationService {
         items,
         glossary,
         input.instructions?.trim() ?? '',
+        article.reviewEntities ?? [],
       );
       const translated = new Map(result.map((item) => [item.id, item.textEn]));
       const contentBlocks = article.contentBlocks.map((block) =>
@@ -141,20 +155,37 @@ export class TranslationService {
       // [확인 필요]를 어느 문단·캡션의 것인지와 함께 저장한다
       // 1) 코드가 점검한 직제기구표 명칭 누락  2) AI가 표시한 불확실한 이름
       const textKo = new Map(items.map((item) => [item.id, item.textKo]));
-      const reviewIssues: ReviewIssue[] = result.flatMap((item) =>
-        [
-          ...missingOrgUnits(textKo.get(item.id) ?? '', item.textEn).map(
-            (unit) =>
-              `직제기구표 공식 영문명이 번역문에 없습니다: "${unit.ko}" → "${unit.en}"`,
-          ),
-          ...item.issues,
-        ].map((reason) => ({
-          id: randomUUID(),
-          key: item.id.startsWith(CAPTION_PREFIX) ? item.id : `text:${item.id}`,
-          reason,
-          resolved: false,
-        })),
+      const officialChecks = result.flatMap((item) =>
+        missingOrgUnits(textKo.get(item.id) ?? '', item.textEn)
+          .filter((unit) => {
+            const chosen = glossary.find((entry) => entry.ko === unit.ko);
+            return (
+              !chosen ||
+              !normalizeEn(item.textEn).includes(normalizeEn(chosen.en))
+            );
+          })
+          .map((unit) => ({
+            key: item.id.startsWith(CAPTION_PREFIX)
+              ? item.id
+              : `text:${item.id}`,
+            unit: glossary.find((entry) => entry.ko === unit.ko) ?? unit,
+          })),
       );
+      const review = buildTranslationReview(
+        result,
+        glossary,
+        article.reviewIssues,
+        article.reviewEntities ?? [],
+        officialChecks,
+        articleSegments({
+          contentBlocks,
+          images: article.images.map((image) => ({
+            ...image,
+            captionEn: translated.get(CAPTION_PREFIX + image.id) ?? null,
+          })),
+        }),
+      );
+      const reviewIssues = review.issues;
       this.logger.log(`확인 필요 항목 ${reviewIssues.length}개를 저장합니다.`);
       await this.prisma.$transaction(async (tx) => {
         const saved = await tx.article.updateMany({
@@ -162,11 +193,13 @@ export class TranslationService {
           data: {
             contentBlocks,
             // 확인 필요 항목이 있으면 담당자 확인이 끝날 때까지 '확인 필요' 상태로 둔다
-            status: reviewIssues.length ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
+            status: reviewIssues.some((issue) => !issue.resolved)
+              ? 'NEEDS_CONFIRMATION'
+              : 'IN_REVIEW',
             contentVersion: { increment: 1 },
             reviewedVersion: null,
             reviewedAt: null,
-            reviewIssues,
+            reviewIssues: storeReviewMetadata(reviewIssues, review.entities),
             translationInstructions: input.instructions?.trim() || null,
           },
         });

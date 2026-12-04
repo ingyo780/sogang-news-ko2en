@@ -33,7 +33,25 @@ class CaptionEditDto {
   captionEn!: string;
 }
 
+class EntityEditDto {
+  @IsUUID('4')
+  id!: string;
+
+  @IsString()
+  @Matches(/\S/u)
+  @MaxLength(1000)
+  textEn!: string;
+}
+
 export class ApproveArticleDto {
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ArrayUnique((item: EntityEditDto) => item?.id)
+  @ValidateNested({ each: true })
+  @Type(() => EntityEditDto)
+  entityEdits?: EntityEditDto[];
+
   // 담당자가 확인 완료한 확인 필요 항목 ID 전체 목록. 생략하면 저장된 상태를 유지한다
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsArray()

@@ -1,3 +1,12 @@
+import type {
+  ReviewEntity,
+  ReviewIssue,
+} from "../../backend/src/review/entity-operations.ts";
+export type {
+  ReviewEntity,
+  ReviewIssue,
+} from "../../backend/src/review/entity-operations.ts";
+
 // 기사 처리 상태
 export type ArticleStatus =
   | "COLLECTED"
@@ -36,14 +45,6 @@ export type ArticleContentBlock =
       imageId: string; // images의 id와 연결
     };
 
-// AI·직제명 점검이 [확인 필요]로 표시한 항목. 해당 영문 문단·캡션 아래에 보여 준다
-export interface ReviewIssue {
-  id: string;
-  key: string; // "text:블록ID" 또는 "image:이미지ID"
-  reason: string; // 무엇을 왜 확인해야 하는지
-  resolved: boolean; // 담당자가 확인 완료했는지
-}
-
 // 기사 상세: 추출·번역·검수·게시할 콘텐츠는 블록으로 관리
 export interface Article {
   id: string; // UUID 문자열
@@ -64,6 +65,7 @@ export interface Article {
   reviewedAt: string | null;
   translationInstructions: string | null;
   reviewIssues: ReviewIssue[];
+  reviewEntities?: ReviewEntity[];
 }
 
 export interface Publication {
@@ -82,9 +84,13 @@ export interface Publication {
 // 기사 목록: 콘텐츠·이미지 대신 제목만 제공
 export type ArticleSummary = Omit<
   Article,
-  "contentBlocks" | "images" | "reviewIssues"
+  "contentBlocks" | "images" | "reviewIssues" | "reviewEntities"
 > & {
   titleKo: string; // title 블록에서 추출
   titleEn: string | null;
   thumbnailUrl: string | null; // 썸네일, 메인화면을 위함
+};
+
+export type CollectedArticle = ArticleSummary & {
+  collectionOrigin: "extracted" | "database";
 };

@@ -7,6 +7,7 @@ import type { ArticlesService } from '../articles/articles.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { LlmClient } from './llm.client.js';
 import { TranslationService } from './translation.service.js';
+import { toReviewIssues } from '../articles/validation/review-issues.validator.js';
 
 function setup() {
   const article: ArticleResponse = {
@@ -121,23 +122,25 @@ describe('article translation lifecycle', () => {
     const { service, article, prisma } = setup();
     await service.translateArticle(article.id);
     expect(
-      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
-    ).toEqual([
-      {
-        id: expect.any(String),
-        key: 'text:body',
-        reason: '"두 번째 줄" 확인 필요',
-        resolved: false,
-      },
+      toReviewIssues(
+        prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+      ),
+    ).toMatchObject([
       {
         id: expect.any(String),
         key: 'image:photo',
         reason: '"사진" 확인 필요',
         resolved: false,
       },
+      {
+        id: expect.any(String),
+        key: 'text:body',
+        reason: '"두 번째 줄" 확인 필요',
+        resolved: false,
+      },
     ]);
   });
-  it('flags an official unit name that is missing from the translation, before the AI issues', async () => {
+  it('anchors a missing official name at its first source occurrence and retains the failing caption location', async () => {
     const { service, article, prisma, llm } = setup();
     llm.translate.mockResolvedValueOnce([
       // 대소문자·띄어쓰기만 다르면 통과
@@ -160,11 +163,14 @@ describe('article translation lifecycle', () => {
     ]);
     await service.translateArticle(article.id);
     expect(
-      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
-    ).toEqual([
+      toReviewIssues(
+        prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+      ),
+    ).toMatchObject([
       {
         id: expect.any(String),
-        key: 'image:photo',
+        key: 'text:title',
+        keys: ['text:title', 'image:photo'],
         reason:
           '직제기구표 공식 영문명이 번역문에 없습니다: "발전홍보팀" → "Office of Public Affairs"',
         resolved: false,

@@ -1,4 +1,6 @@
 import type { ArticleStatus } from '../generated/prisma/client.js';
+import type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
+export type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
 
 export type ArticleContentBlock =
   | {
@@ -9,14 +11,6 @@ export type ArticleContentBlock =
       href?: string; // 문단 글자 전체가 한 링크일 때만 있음
     }
   | { type: 'image'; imageId: string };
-
-// AI가 [확인 필요]로 표시한 항목. 검토 화면에서 해당 영문 문단·캡션 옆에 보여 준다
-export type ReviewIssue = {
-  id: string;
-  key: string; // 'text:블록ID' 또는 'image:이미지ID'
-  reason: string; // 무엇을 왜 확인해야 하는지 (한국어 한 문장)
-  resolved: boolean;
-};
 
 export interface ArticleImageResponse {
   id: string;
@@ -43,11 +37,12 @@ export interface ArticleResponse {
   reviewedAt: string | null;
   translationInstructions: string | null;
   reviewIssues: ReviewIssue[];
+  reviewEntities?: ReviewEntity[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images' | 'reviewIssues'
+  'contentBlocks' | 'images' | 'reviewIssues' | 'reviewEntities'
 > & {
   titleKo: string;
   titleEn: string | null;
