@@ -38,6 +38,30 @@ function pickOrgUnits(texts: string[]): GlossaryEntry[] {
   });
 }
 
+// 영문은 대소문자, 띄어쓰기, 굽은 따옴표 차이를 무시하고 비교한다
+function normalizeEn(text: string): string {
+  return text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s/g, '');
+}
+
+// 긴 이름부터 찾아야 "미디어커뮤니케이션대학원" 안의 "커뮤니케이션대학"을 따로 세지 않는다
+const ORG_UNITS_LONGEST_FIRST = [...ORG_UNITS].sort(
+  (a, b) => normalize(b.ko).length - normalize(a.ko).length,
+);
+
+// 원문에 나온 부서명의 공식 영문명이 번역문에 그대로 들어갔는지 점검해서 빠진 것을 돌려준다
+function missingOrgUnits(textKo: string, textEn: string): GlossaryEntry[] {
+  let remaining = normalize(textKo);
+  const english = normalizeEn(textEn);
+  const missing: GlossaryEntry[] = [];
+  for (const unit of ORG_UNITS_LONGEST_FIRST) {
+    const name = normalize(unit.ko);
+    if (!remaining.includes(name)) continue;
+    remaining = remaining.replaceAll(name, '\n'); // 찾은 자리는 지워서 짧은 이름과 겹치지 않게
+    if (!english.includes(normalizeEn(unit.en))) missing.push(unit);
+  }
+  return missing;
+}
+
 @Injectable()
 export class TranslationService {
   private readonly logger = new Logger(TranslationService.name);
@@ -114,9 +138,17 @@ export class TranslationService {
           ? block
           : { ...block, textEn: translated.get(block.id) ?? null },
       );
-      // AI가 표시한 [확인 필요]를 어느 문단·캡션의 것인지와 함께 저장한다
+      // [확인 필요]를 어느 문단·캡션의 것인지와 함께 저장한다
+      // 1) 코드가 점검한 직제기구표 명칭 누락  2) AI가 표시한 불확실한 이름
+      const textKo = new Map(items.map((item) => [item.id, item.textKo]));
       const reviewIssues: ReviewIssue[] = result.flatMap((item) =>
-        item.issues.map((reason) => ({
+        [
+          ...missingOrgUnits(textKo.get(item.id) ?? '', item.textEn).map(
+            (unit) =>
+              `직제기구표 공식 영문명이 번역문에 없습니다: "${unit.ko}" → "${unit.en}"`,
+          ),
+          ...item.issues,
+        ].map((reason) => ({
           id: randomUUID(),
           key: item.id.startsWith(CAPTION_PREFIX) ? item.id : `text:${item.id}`,
           reason,

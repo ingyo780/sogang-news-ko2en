@@ -138,6 +138,69 @@ describe('article translation lifecycle', () => {
       },
     ]);
   });
+  it('flags an official unit name that is missing from the translation, before the AI issues', async () => {
+    const { service, article, prisma, llm } = setup();
+    llm.translate.mockResolvedValueOnce([
+      // 대소문자·띄어쓰기만 다르면 통과
+      {
+        id: 'title',
+        textEn: 'News from the office of  public affairs',
+        issues: [],
+      },
+      {
+        id: 'body',
+        textEn: 'The Office of Academic Administration made an announcement.',
+        issues: [],
+      },
+      // 공식 영문명 대신 다른 말로 옮김
+      {
+        id: 'image:photo',
+        textEn: 'Public relations team photo',
+        issues: ['"사진" 확인 필요'],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(
+      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+    ).toEqual([
+      {
+        id: expect.any(String),
+        key: 'image:photo',
+        reason:
+          '직제기구표 공식 영문명이 번역문에 없습니다: "발전홍보팀" → "Office of Public Affairs"',
+        resolved: false,
+      },
+      {
+        id: expect.any(String),
+        key: 'image:photo',
+        reason: '"사진" 확인 필요',
+        resolved: false,
+      },
+    ]);
+  });
+  it('does not flag a shorter unit name found inside a longer one', async () => {
+    const { service, article, prisma, llm } = setup();
+    article.contentBlocks = [
+      {
+        id: 'body',
+        type: 'paragraph',
+        textKo: '미디어커뮤니케이션대학원 행사',
+        textEn: null,
+      },
+    ];
+    article.images = [];
+    llm.translate.mockResolvedValueOnce([
+      {
+        id: 'body',
+        textEn: 'An event of the Graduate School of Media & Communication',
+        issues: [],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(
+      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+    ).toEqual([]);
+  });
   it('does not call the model when the article is already translating or approved', async () => {
     const { service, article, prisma, llm } = setup();
     prisma.article.updateMany.mockResolvedValueOnce({ count: 0 });
