@@ -98,8 +98,9 @@ function TranslationWorkspace({
   const [publishScope, setPublishScope] = useState("current");
   const running = useRef(false);
   const translationRequests = useRef(new Map<string, Promise<Article>>());
-  const koRefs = useRef(new Map<string, HTMLElement>());
-  const enRefs = useRef(new Map<string, HTMLElement>());
+  // 국문·영문 대조 영역(스크롤 상자)과 문단 줄들
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
   const updateArticle = useCallback(
     (value: Article) =>
       setArticles((current) =>
@@ -326,19 +327,23 @@ function TranslationWorkspace({
       [article.id]: change(current[article.id] || createDraft(article)),
     }));
   }
+  // 그 문단 줄을 대조 영역 가운데로 스크롤한다 (국문·영문이 한 줄이라 한 번만 움직이면 된다)
   function jump(key: string) {
     setActiveKey(key);
-    for (const refs of [koRefs, enRefs]) {
-      const segment = refs.current.get(key);
-      const pane = segment?.closest<HTMLElement>(".language-scroll");
-      if (!segment || !pane) continue;
-      const top =
-        segment.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top +
-        pane.scrollTop -
-        Math.max(0, (pane.clientHeight - segment.clientHeight) / 2);
-      pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-    }
+    const row = rowRefs.current.get(key);
+    const pane = scrollRef.current;
+    if (!row || !pane) return;
+    // 위에 고정된 KOR/EN 머리글 높이만큼은 가려지므로 빼고 계산한다
+    const header =
+      pane.querySelector<HTMLElement>(".translation-heading-row")
+        ?.offsetHeight ?? 0;
+    const top =
+      row.getBoundingClientRect().top -
+      pane.getBoundingClientRect().top +
+      pane.scrollTop -
+      header -
+      Math.max(0, (pane.clientHeight - header - row.clientHeight) / 2);
+    pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
   function switchArticle(id: string) {
     setActiveId(id);
@@ -563,72 +568,114 @@ function TranslationWorkspace({
               진행할 수 있습니다.
             </p>
           )}
-          <div
+          {/* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)에 놓여 함께 스크롤된다 */}
+          <section
             className="translation-grid"
+            aria-label="국문·영문 대조"
             aria-busy={busyLabel.includes("번역")}
           >
-            {(["ko", "en"] as const).map((language) => (
-              <section
-                key={`${article.id}-${language}`}
-                className={`language-pane ${language}-pane`}
-                aria-label={language === "ko" ? "국문 원문" : "영문 번역"}
-              >
+            <div className="translation-scroll" ref={scrollRef}>
+              <div className="translation-row translation-heading-row">
                 <header className="language-heading">
                   <h2>
-                    {language === "ko" ? "KOR" : "EN"}{" "}
-                    <span>{language === "ko" ? "국문 원문" : "영문 번역"}</span>
+                    KOR <span>국문 원문</span>
                   </h2>
-                  {language === "en" && (
-                    <div className="language-heading-tools">
-                      {editable && (
-                        <span className="hint">문구를 누르면 수정</span>
-                      )}
-                      {nextPendingKey && (
-                        <button
-                          className="issue-jump"
-                          onClick={() => jump(nextPendingKey)}
-                        >
-                          확인 필요 {pending.length}개 · 다음 위치
-                        </button>
-                      )}
-                    </div>
-                  )}
                 </header>
-                <div
-                  className="language-scroll"
-                  style={{ fontSize: `${fontSize}px`, lineHeight }}
-                >
-                  {working.contentBlocks.map((block, blockIndex) => {
-                    const key =
-                      block.type === "image"
-                        ? `image:${block.imageId}`
-                        : `text:${block.id}`;
-                    const item = items.find((item) => item.key === key)!;
-                    const segmentIssues = issuesOf(key);
-                    const segmentPending = segmentIssues.filter(
-                      (issue) => !draft.resolved.includes(issue.id),
-                    ).length;
-                    const edited = modifiedKeys.has(key);
-                    const image =
-                      block.type === "image"
-                        ? working.images.find(
-                            (image) => image.id === block.imageId,
+                <header className="language-heading">
+                  <h2>
+                    EN <span>영문 번역</span>
+                  </h2>
+                  <div className="language-heading-tools">
+                    {editable && (
+                      <span className="hint">문구를 누르면 수정</span>
+                    )}
+                    {nextPendingKey && (
+                      <button
+                        className="issue-jump"
+                        onClick={() => jump(nextPendingKey)}
+                      >
+                        확인 필요 {pending.length}개 · 다음 위치
+                      </button>
+                    )}
+                  </div>
+                </header>
+              </div>
+              <div
+                className="translation-rows"
+                style={{ fontSize: `${fontSize}px`, lineHeight }}
+              >
+                {working.contentBlocks.map((block, blockIndex) => {
+                  const key =
+                    block.type === "image"
+                      ? `image:${block.imageId}`
+                      : `text:${block.id}`;
+                  const item = items.find((item) => item.key === key)!;
+                  const heading = `${blockIndex + 1}. ${item?.label}`;
+                  const segmentIssues = issuesOf(key);
+                  const segmentPending = segmentIssues.filter(
+                    (issue) => !draft.resolved.includes(issue.id),
+                  ).length;
+                  const edited = modifiedKeys.has(key);
+                  const image =
+                    block.type === "image"
+                      ? working.images.find(
+                          (image) => image.id === block.imageId,
+                        )
+                      : null;
+                  const link =
+                    block.type !== "image" && block.href ? (
+                      <a
+                        className="segment-link"
+                        href={block.href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        링크: {block.href}
+                      </a>
+                    ) : null;
+                  return (
+                    <div
+                      key={`${key}-${blockIndex}`}
+                      ref={(node) => {
+                        if (node) rowRefs.current.set(key, node);
+                        else rowRefs.current.delete(key);
+                      }}
+                      className={`translation-row ${activeKey === key ? "is-active" : ""} ${segmentPending ? "has-issue" : ""}`}
+                    >
+                      {/* 왼쪽: 국문 원문 */}
+                      <section className="translation-segment">
+                        <div className="segment-heading">
+                          <span>{heading}</span>
+                        </div>
+                        {block.type === "image" ? (
+                          image && (
+                            <>
+                              <img
+                                src={image.url}
+                                alt={image.captionKo || "기사 이미지"}
+                              />
+                              <p className="segment-caption">
+                                {image.captionKo || "캡션 없음"}
+                              </p>
+                            </>
                           )
-                        : null;
-                    return (
+                        ) : (
+                          <p
+                            className={
+                              block.type === "title" ? "segment-title" : ""
+                            }
+                          >
+                            {block.textKo}
+                          </p>
+                        )}
+                        {link}
+                      </section>
+                      {/* 오른쪽: 영문 번역과 이 문단의 확인 필요 항목 */}
                       <section
-                        key={`${key}-${blockIndex}`}
-                        ref={(node) => {
-                          const refs = language === "ko" ? koRefs : enRefs;
-                          if (node) refs.current.set(key, node);
-                          else refs.current.delete(key);
-                        }}
-                        className={`translation-segment ${activeKey === key ? "is-active" : ""} ${language === "en" && edited ? "is-edited" : ""} ${segmentPending ? "has-issue" : ""}`}
+                        className={`translation-segment ${edited ? "is-edited" : ""}`}
                       >
                         <div className="segment-heading">
-                          <span>
-                            {blockIndex + 1}. {item?.label}
-                          </span>
+                          <span>{heading}</span>
                           {segmentIssues.length > 0 && (
                             <span
                               className={
@@ -648,21 +695,15 @@ function TranslationWorkspace({
                             <>
                               <img
                                 src={image.url}
-                                alt={
-                                  (language === "ko"
-                                    ? image.captionKo
-                                    : image.captionEn) || "기사 이미지"
-                                }
+                                alt={image.captionEn || "기사 이미지"}
                               />
                               <p className="segment-caption">
-                                {language === "ko"
-                                  ? image.captionKo || "캡션 없음"
-                                  : image.captionEn ||
-                                    (image.captionKo
-                                      ? "캡션 번역 전"
-                                      : "캡션 없음")}
+                                {image.captionEn ||
+                                  (image.captionKo
+                                    ? "캡션 번역 전"
+                                    : "캡션 없음")}
                               </p>
-                              {language === "en" && editable && (
+                              {editable && (
                                 <button
                                   className="segment-edit-button"
                                   disabled={busy}
@@ -673,7 +714,7 @@ function TranslationWorkspace({
                               )}
                             </>
                           )
-                        ) : language === "en" && editable ? (
+                        ) : editable ? (
                           <button
                             className={`segment-text-button ${block.type === "title" ? "segment-title" : ""}`}
                             disabled={busy}
@@ -688,22 +729,11 @@ function TranslationWorkspace({
                               block.type === "title" ? "segment-title" : ""
                             }
                           >
-                            {language === "ko"
-                              ? block.textKo
-                              : block.textEn || "번역 전"}
+                            {block.textEn || "번역 전"}
                           </p>
                         )}
-                        {block.type !== "image" && block.href && (
-                          <a
-                            className="segment-link"
-                            href={block.href}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            링크: {block.href}
-                          </a>
-                        )}
-                        {language === "en" && segmentIssues.length > 0 && (
+                        {link}
+                        {segmentIssues.length > 0 && (
                           <ul className="segment-issues" aria-label="확인 필요">
                             {segmentIssues.map((issue) => {
                               const done = draft.resolved.includes(issue.id);
@@ -736,11 +766,11 @@ function TranslationWorkspace({
                           </ul>
                         )}
                       </section>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             {busyLabel.includes("번역") && (
               <div className="translation-overlay" role="status">
                 <span className="loading-spinner" />
@@ -748,7 +778,7 @@ function TranslationWorkspace({
                 <p>제목·본문·이미지 캡션을 번역하고 있습니다.</p>
               </div>
             )}
-          </div>
+          </section>
           <footer className="workspace-footer">
             <div className="footer-left">
               <button disabled={busy} onClick={() => setDialog("preview")}>
@@ -916,7 +946,9 @@ function TranslationWorkspace({
             <option value="1.8">보통</option>
             <option value="2.1">넓게</option>
           </select>
-          <p className="hint">원문과 영문 영역은 각각 스크롤할 수 있습니다.</p>
+          <p className="hint">
+            원문과 영문은 문단마다 한 줄에 나란히 놓여 함께 스크롤됩니다.
+          </p>
         </WorkspaceDialog>
       )}
       {dialog === "retranslate" && article && (
