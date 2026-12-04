@@ -33,6 +33,110 @@ function result(): TranslatedItem[] {
 }
 
 describe('article-wide review metadata', () => {
+  it('repairs spaced G-LAMP names while excluding a council award from campus name edits', () => {
+    const segments = [
+      {
+        key: 'text:award',
+        ko: 'G-LAMP 사업단 협의회 회장상을 수상했다.',
+        en: 'Won the G-LAMP Council President Award.',
+      },
+      {
+        key: 'text:body',
+        ko: '본교 G-LAMP 사업단은 연구를 지원했다.',
+        en: 'The G-LAMP Team supported research.',
+      },
+    ];
+    const entity: ReviewEntity = {
+      id: randomUUID(),
+      identity: 'official:G-LAMP사업단',
+      kind: 'organization',
+      source: 'G-LAMP 사업단',
+      canonicalEn: 'Sogang G-LAMP',
+      confirmed: true,
+      occurrences: [
+        {
+          key: segments[0].key,
+          text: 'G-LAMP Council',
+          start: 8,
+          end: 22,
+          role: 'name',
+        },
+        {
+          key: segments[1].key,
+          text: 'G-LAMP Team',
+          start: 4,
+          end: 15,
+          role: 'name',
+        },
+      ],
+    };
+    const issue: ReviewIssue = {
+      id: randomUUID(),
+      entityId: entity.id,
+      key: segments[0].key,
+      keys: segments.map((segment) => segment.key),
+      source: entity.source,
+      translation: 'G-LAMP Team',
+      expected: 'Sogang G-LAMP',
+      resolved: false,
+      reason:
+        '직제기구표 공식 영문명이 번역문에 없습니다: "G-LAMP 사업단" → "Sogang G-LAMP"',
+    };
+    const review = readArticleReview(
+      storeReviewMetadata([issue], [entity]),
+      segments,
+    );
+    expect(review.issues).toHaveLength(1);
+    expect(review.issues[0]).toMatchObject({
+      entityId: entity.id,
+      key: 'text:body',
+      keys: ['text:body'],
+    });
+    expect(review.entities[0].occurrences).toHaveLength(1);
+    const edited = applyEntityChanges(segments, segments, review.entities, [
+      { id: entity.id, textEn: 'Sogang G-LAMP' },
+    ]);
+    expect(edited.segments[0]).toEqual(segments[0]);
+    expect(edited.segments[1].en).toBe('The Sogang G-LAMP supported research.');
+    expect(
+      entityReviewErrors(edited.segments, edited.entities, review.issues),
+    ).toEqual([]);
+    expect(
+      readArticleReview(
+        storeReviewMetadata(review.issues, review.entities),
+        segments,
+      ),
+    ).toEqual(review);
+  });
+  it('retires a council-only G-LAMP warning without retranslating or changing unrelated confirmations', () => {
+    const issue: ReviewIssue = {
+      id: randomUUID(),
+      key: 'text:body',
+      source: 'G-LAMP 사업단',
+      expected: 'Sogang G-LAMP',
+      resolved: false,
+      reason:
+        '직제기구표 공식 영문명이 번역문에 없습니다: "G-LAMP 사업단" → "Sogang G-LAMP"',
+    };
+    const other: ReviewIssue = {
+      id: randomUUID(),
+      key: 'text:body',
+      reason: '수상명 확인',
+      resolved: true,
+    };
+    const segments = [
+      {
+        key: 'text:body',
+        ko: 'G-LAMP 사업단 협의회 회장상',
+        en: 'G-LAMP Council President Award',
+      },
+    ];
+    const review = readArticleReview([issue, other], segments);
+    expect(review.issues).toEqual([other]);
+    expect(
+      entityReviewErrors(segments, review.entities, review.issues),
+    ).toEqual([]);
+  });
   function researchReview() {
     const segments = [
       {

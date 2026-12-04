@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import type { ArticleResponse } from '../articles/article.types.js';
 import type { ArticlesService } from '../articles/articles.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { PublicationFiles } from '../publication/publication-files.service.js';
 import { ReviewService } from './review.service.js';
 import { ApproveArticleDto } from './dto/approve-article.dto.js';
 import { plainToInstance } from 'class-transformer';
@@ -18,7 +19,8 @@ function setup() {
     sourceUrl: 'https://www.sogang.ac.kr/ko/detail/1',
     status: 'IN_REVIEW',
     authorName: null,
-    publishedAt: null,
+    publishedAt: '2026-12-01T00:00:00.000Z',
+    category: 'NEWS',
     publishedUrl: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -53,17 +55,92 @@ function setup() {
     findOne: vi.fn().mockResolvedValue(article),
     storedReviewIssueIds: vi.fn().mockResolvedValue(new Set<string>()),
   };
+  const files = {
+    read: vi
+      .fn()
+      .mockResolvedValue({ bytes: new Uint8Array(), mime: 'image/png' }),
+  };
   const service = new ReviewService(
     prisma as unknown as PrismaService,
     articles as unknown as ArticlesService,
+    files as unknown as PublicationFiles,
   );
   const input = Object.assign(new ApproveArticleDto(), {
     expectedUpdatedAt: article.updatedAt,
   });
-  return { article, prisma, articles, service, input };
+  return { article, prisma, articles, service, input, files };
 }
 
 describe('article review', () => {
+  it.each([
+    ['missing date', null, 'NEWS', 'SOURCE_PUBLICATION_DATE_MISSING'],
+    [
+      'future date',
+      '2999-01-01T00:00:00Z',
+      'NEWS',
+      'SOURCE_PUBLICATION_DATE_FUTURE',
+    ],
+    ['invalid date', 'invalid', 'NEWS', 'SOURCE_PUBLICATION_DATE_INVALID'],
+    [
+      'missing category',
+      '2026-12-01T00:00:00Z',
+      'UNKNOWN',
+      'ARTICLE_CATEGORY_MISSING',
+    ],
+  ])(
+    'keeps %s in the approval checklist before any write',
+    async (_, date, category, code) => {
+      const { service, article, prisma, input } = setup();
+      article.publishedAt = date;
+      article.category = category as ArticleResponse['category'];
+      await expect(service.approve(article.id, input)).rejects.toMatchObject({
+        response: {
+          code,
+          checks: expect.arrayContaining([
+            expect.objectContaining({ code, resolved: false }),
+          ]),
+        },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    },
+  );
+  it('returns every blocking condition together and preserves the unapproved draft', async () => {
+    const { service, article, prisma, input } = setup();
+    article.publishedAt = null;
+    article.category = 'UNKNOWN';
+    input.captions = [{ imageId: 'photo', captionEn: '' }];
+    await expect(service.approve(article.id, input)).rejects.toMatchObject({
+      response: {
+        checks: expect.arrayContaining([
+          expect.objectContaining({ id: 'category' }),
+          expect.objectContaining({ id: 'source-date' }),
+          expect.objectContaining({ id: 'caption:photo' }),
+        ]),
+      },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(article.images[0].captionEn).toBe('Photo');
+  });
+  it('validates local images before approval and reports their exact location', async () => {
+    const { service, article, files, prisma, input } = setup();
+    files.read.mockRejectedValue(new Error('unavailable'));
+    await expect(service.approve(article.id, input)).rejects.toMatchObject({
+      response: {
+        code: 'PUBLICATION_IMAGE_UNAVAILABLE',
+        checks: [expect.objectContaining({ key: 'image:photo' })],
+      },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+  it('allows saving an incomplete draft while keeping it unapproved', async () => {
+    const { service, article, files, prisma, input } = setup();
+    article.publishedAt = null;
+    await service.saveDraft(article.id, input);
+    expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+      'NEEDS_CONFIRMATION',
+    );
+    expect(files.read).not.toHaveBeenCalled();
+  });
   function withEntity() {
     const context = setup();
     const { article } = context;

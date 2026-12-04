@@ -24,6 +24,7 @@ import type { CategoryFilter } from "../utils/articleCategory";
 import ArticlePreview from "../components/ArticlePreview";
 import WorkspaceDialog from "../components/WorkspaceDialog";
 import ReviewIssueCard from "../components/ReviewIssueCard";
+import ReviewCheckCard from "../components/ReviewCheckCard";
 import ErrorNotice from "../components/ErrorNotice";
 import SourceDateDialog from "../components/SourceDateDialog";
 import { ApiError, asApiError } from "../utils/apiError";
@@ -33,13 +34,15 @@ import {
   createDraft,
   draftArticle,
   isDraftDirty,
-  pendingIssues,
   reviewEdits,
   reviewItems,
   applyDraftChange,
-  draftReviewErrors,
+  draftReviewChecks,
+  reviewProgress,
+  completionDraft,
 } from "../utils/reviewWorkspace";
 import type { ReviewDraft } from "../utils/reviewWorkspace";
+import type { ReviewCheck } from "../../../backend/src/review/review-checks.ts";
 import { statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
 import {
@@ -98,6 +101,9 @@ function TranslationWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState<ApiError | string>("");
+  const [serverChecks, setServerChecks] = useState<
+    Record<string, ReviewCheck[]>
+  >({});
   const [publicationErrors, setPublicationErrors] = useState<
     { id: string; title: string; error: ApiError }[]
   >([]);
@@ -162,6 +168,7 @@ function TranslationWorkspace({
   const acceptSaved = useCallback(
     (value: Article) => {
       updateArticle(value);
+      setServerChecks((current) => ({ ...current, [value.id]: [] }));
       setUndo(null);
       setDrafts((current) => {
         const next = { ...current };
@@ -308,28 +315,60 @@ function TranslationWorkspace({
     (item) =>
       canReview(item) && drafts[item.id] && isDraftDirty(item, drafts[item.id]),
   );
-  // 검사 완료 조건: 영문이 빈 곳이 없고, 확인 필요 항목을 모두 확인 완료
   const issues = article?.reviewIssues ?? [];
-  const pending = article && draft ? pendingIssues(article, draft) : [];
+  const localChecks = article && draft ? draftReviewChecks(article, draft) : [];
+  const checks = [
+    ...new Map(
+      [
+        ...localChecks,
+        ...(article ? (serverChecks[article.id] ?? []) : []),
+      ].map((check) => [check.id, check]),
+    ).values(),
+  ];
+  const progress =
+    article && draft
+      ? reviewProgress(article, draft, checks)
+      : { approved: false, resolved: 0, total: 0, failures: [] };
+  const blockersOf = (issueId: string) =>
+    progress.failures.filter((check) => check.issueId === issueId);
+  const issueDone = (issueId: string) =>
+    !!draft?.resolved.includes(issueId) && !blockersOf(issueId).length;
+  const pending = issues.filter((issue) => !issueDone(issue.id));
   const issuesOf = (key: string) => issues.filter((issue) => issue.key === key);
   const labelFor = (key: string) =>
     items.find((item) => item.key === key)?.label ?? key;
-  const reviewErrors =
-    article && draft ? draftReviewErrors(article, draft) : [];
+  const reviewRows = [
+    ...issues.map((issue) => ({
+      id: issue.id,
+      key: issue.key,
+      issue,
+      check: null as ReviewCheck | null,
+    })),
+    ...checks
+      .filter(
+        (check) =>
+          !issues.some((issue) => issue.id === check.issueId) &&
+          !["category", "source-date"].includes(check.id),
+      )
+      .map((check) => ({ id: check.id, key: check.key, issue: null, check })),
+  ].sort(
+    (a, b) =>
+      items.findIndex((item) => item.key === a.key) -
+      items.findIndex((item) => item.key === b.key),
+  );
   // "다음 확인 필요" 버튼: 지금 보는 위치 다음의 미확인 문단으로 이동
   const pendingKeys = items
     .map((item) => item.key)
-    .filter((key) => pending.some((issue) => issue.key === key));
+    .filter(
+      (key) =>
+        pending.some((issue) => issue.key === key) ||
+        progress.failures.some((check) => check.key === key),
+    );
   const activeIndex = items.findIndex((item) => item.key === activeKey);
   const nextPendingKey =
     pendingKeys.find(
       (key) => items.findIndex((item) => item.key === key) > activeIndex,
     ) ?? pendingKeys[0];
-  const complete =
-    !!items.length &&
-    items.every((item) => !item.missing) &&
-    !pending.length &&
-    !reviewErrors.length;
   const hasEnglish = !!article?.contentBlocks.some(
     (block) => block.type !== "image" && block.textEn,
   );
@@ -352,23 +391,15 @@ function TranslationWorkspace({
         ? [article]
         : [];
   // 버튼이 꺼져 있을 때 왜 꺼졌는지 하단에 알려 준다
-  const remaining = pending.length;
-  const missing = items.filter((item) => item.missing).length;
   const footerHint = !article
     ? ""
     : !editable
       ? article.status === "APPROVED"
-        ? "검사 완료된 기사입니다. 게시 범위를 고른 뒤 게시를 누르세요."
-        : `${statusLabel[article.status]} 상태라 수정과 검사 완료를 할 수 없습니다.`
-      : missing
-        ? `영문이 비어 있는 항목이 ${missing}개 있습니다. 수정에서 영문을 채우거나 재번역해 주세요.`
-        : reviewErrors.length
-          ? reviewErrors[0]
-          : !complete
-            ? `확인 필요 항목 ${remaining}개가 남았습니다. 우측 항목의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
-            : issues.length
-              ? "확인 필요 항목을 모두 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다."
-              : "확인 필요 항목이 없습니다. 원문과 대조한 뒤 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
+        ? "전체 확인과 저장·승인이 완료됐습니다. 이 기사를 게시할 수 있습니다."
+        : `${statusLabel[article.status]} 상태라 수정과 전체 확인 완료를 할 수 없습니다.`
+      : progress.failures.length
+        ? progress.failures[0].message
+        : "원문과 번역을 대조한 뒤 전체 확인 완료를 누르세요. 확인 항목을 모두 체크하고 저장·승인하면 이 기사를 게시할 수 있습니다.";
   // 알림은 잠깐 떴다가 4초 뒤 사라진다
   useEffect(() => {
     if (!notice) return;
@@ -387,6 +418,7 @@ function TranslationWorkspace({
 
   function mutateDraft(change: (draft: ReviewDraft) => ReviewDraft) {
     if (!article || !editable) return;
+    setServerChecks((current) => ({ ...current, [article.id]: [] }));
     setUndo(null);
     setDrafts((current) => ({
       ...current,
@@ -411,6 +443,19 @@ function TranslationWorkspace({
       Math.max(0, (pane.clientHeight - header - row.clientHeight) / 2);
     pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
+  function fixCheck(check: ReviewCheck) {
+    if (check.action === "category") openCategory();
+    else if (check.action === "date") setSourceDateOpen(true);
+    else if (check.action === "name") {
+      const entity = draft?.entities.find(
+        (entity) => entity.id === check.entityId,
+      );
+      if (entity) openEntityEditor(entity);
+    } else if (check.action === "edit") {
+      jump(check.key);
+      openEditor(check.key);
+    } else void refreshCurrent();
+  }
   function switchArticle(id: string) {
     setCategoryOpen(false);
     setSourceDateOpen(false);
@@ -421,7 +466,7 @@ function TranslationWorkspace({
     setActiveKey("");
     setError("");
   }
-  // 확인 필요 항목 하나를 확인 완료로 체크하거나 해제한다 (임시저장·검사 완료 때 서버에 저장)
+  // 확인 필요 항목 하나를 확인 완료로 체크하거나 해제한다 (임시저장·전체 확인 완료 때 서버에 저장)
   function toggleIssue(issueId: string, done: boolean) {
     mutateDraft((current) => ({
       ...current,
@@ -430,16 +475,19 @@ function TranslationWorkspace({
         : current.resolved.filter((id) => id !== issueId),
     }));
   }
-  function completeAllIssues() {
-    if (!article || !draft || !pending.length) return;
-    mutateDraft((current) => ({
-      ...current,
-      resolved: issues.map((issue) => issue.id),
-    }));
-    setUndo({ articleId: article.id, draft, label: "전체 확인 완료" });
-    setNotice(
-      `${pending.length}개 항목을 확인 완료했습니다. 임시저장 또는 검사 완료로 저장하세요.`,
+  async function completeAllIssues() {
+    if (!article || !draft || !editable || running.current) return;
+    const candidate = completionDraft(article, draft);
+    const failures = draftReviewChecks(article, candidate).filter(
+      (check) => !check.resolved,
     );
+    if (failures.length) {
+      setErrorContext("review");
+      setError(new ApiError(failures[0].code, failures[0].message));
+      jump(failures[0].key);
+      return;
+    }
+    await save(true, candidate);
   }
   function openEntityEditor(entity: ReviewEntity) {
     setEntityEditor({
@@ -477,25 +525,32 @@ function TranslationWorkspace({
       setError(asApiError(error));
     }
   }
-  async function save(approve: boolean) {
+  async function save(approve: boolean, sourceDraft = draft) {
     setErrorContext("review");
-    if (!article || !draft || running.current) return;
+    if (!article || !sourceDraft || running.current) return;
     running.current = true;
-    setBusyLabel(approve ? "검사 완료 처리 중" : "임시저장 중");
+    setBusyLabel(approve ? "전체 확인 완료 처리 중" : "임시저장 중");
     setError("");
     setNotice("");
     try {
       const saved = approve
-        ? await approveArticle(article, reviewEdits(article, draft))
-        : await saveReviewDraft(article, reviewEdits(article, draft));
+        ? await approveArticle(article, reviewEdits(article, sourceDraft))
+        : await saveReviewDraft(article, reviewEdits(article, sourceDraft));
       acceptSaved(saved);
+      if (approve) setPublishScope("current");
       setNotice(
         approve
-          ? "검증이 완료되었습니다. 하단에서 이 기사를 게시하거나 다음 기사를 확인하세요."
+          ? "전체 확인과 저장·승인이 완료됐습니다. 하단의 게시 버튼으로 이 기사를 게시할 수 있습니다."
           : "수정 내용과 확인 완료 체크를 임시저장했습니다. 다시 열어 이어서 작업할 수 있습니다.",
       );
     } catch (error) {
-      setError(asApiError(error));
+      const failure = asApiError(error);
+      setError(failure);
+      if (approve)
+        setServerChecks((current) => ({
+          ...current,
+          [article.id]: failure.checks,
+        }));
     } finally {
       running.current = false;
       setBusyLabel("");
@@ -691,7 +746,7 @@ function TranslationWorkspace({
         source.publishedAt &&
           Date.parse(source.publishedAt) === Date.parse(date)
           ? "원문 게시일이 동일하여 날짜를 변경하지 않았습니다."
-          : "원문 게시일을 저장했습니다. 검토 후 다시 검사 완료해 주세요.",
+          : "원문 게시일을 저장했습니다. 검토 후 다시 전체 확인 완료해 주세요.",
       );
     } finally {
       running.current = false;
@@ -726,7 +781,7 @@ function TranslationWorkspace({
       setNotice(
         source.category === saved.category
           ? "분류가 동일하여 변경하지 않았습니다."
-          : "기사 분류를 저장했습니다. 검토 후 다시 검사 완료해 주세요.",
+          : "기사 분류를 저장했습니다. 검토 후 다시 전체 확인 완료해 주세요.",
       );
     } catch (error) {
       setCategoryError(asApiError(error));
@@ -1033,21 +1088,22 @@ function TranslationWorkspace({
                 <h2>확인 필요 항목</h2>
                 <div className="language-heading-tools">
                   <span className="hint">
-                    확인 {issues.length - pending.length}/{issues.length}
+                    확인 {progress.resolved}/{progress.total}
                   </span>
                   {nextPendingKey && (
                     <button
                       className="issue-jump"
                       onClick={() => jump(nextPendingKey)}
                     >
-                      다음 확인 필요 ({pending.length})
+                      다음 확인 필요
                     </button>
                   )}
                   <button
-                    disabled={!editable || busy || !pending.length}
+                    disabled={!editable || busy}
+                    title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
                     onClick={completeAllIssues}
                   >
-                    전체 확인 완료
+                    {progress.approved ? "전체 확인 완료됨" : "전체 확인 완료"}
                   </button>
                   <button
                     disabled={!draft.entities.length}
@@ -1068,7 +1124,12 @@ function TranslationWorkspace({
                   className="review-metadata-card"
                   aria-label="기사 분류 확인"
                 >
-                  <h3>기사 분류</h3>
+                  <h3>
+                    {checks.find((check) => check.id === "category")?.resolved
+                      ? "✓"
+                      : "⚠"}{" "}
+                    기사 분류
+                  </h3>
                   <p>{categoryLabels[article.category ?? "UNKNOWN"]}</p>
                   {!categoryOpen && (
                     <button
@@ -1117,7 +1178,7 @@ function TranslationWorkspace({
                       </label>
                       <p className="hint">
                         원문의 분류를 확인해 지정하세요. 분류를 변경하면 승인이
-                        해제되며 다시 검사 완료해야 합니다.
+                        해제되며 다시 전체 확인 완료해야 합니다.
                       </p>
                       {categoryError && (
                         <ErrorNotice
@@ -1150,15 +1211,31 @@ function TranslationWorkspace({
                   className="review-metadata-card"
                   aria-label="원문 게시일 확인"
                 >
-                  <h3>원문 게시일</h3>
+                  <h3>
+                    {checks.find((check) => check.id === "source-date")
+                      ?.resolved
+                      ? "✓"
+                      : "⚠"}{" "}
+                    원문 게시일
+                  </h3>
                   <p>
-                    {article.publishedAt
+                    {article.publishedAt &&
+                    Number.isFinite(Date.parse(article.publishedAt))
                       ? new Intl.DateTimeFormat("ko-KR", {
                           timeZone: "Asia/Seoul",
                           dateStyle: "medium",
                         }).format(new Date(article.publishedAt))
                       : "확인 필요"}
                   </p>
+                  {checks
+                    .filter(
+                      (check) => check.id === "source-date" && !check.resolved,
+                    )
+                    .map((check) => (
+                      <p className="error" key={check.id}>
+                        {check.message}
+                      </p>
+                    ))}
                   {!sourceDateOpen && (
                     <button
                       disabled={
@@ -1189,21 +1266,42 @@ function TranslationWorkspace({
                   )}
                 </section>
                 <ul className="segment-issues" aria-label="번역 확인 항목">
-                  {issues.map((issue) => (
-                    <ReviewIssueCard
-                      key={issue.id}
-                      issue={issue}
-                      entity={draft.entities.find(
-                        (entity) => entity.id === issue.entityId,
-                      )}
-                      done={draft.resolved.includes(issue.id)}
-                      disabled={!editable || busy}
-                      labelFor={labelFor}
-                      onToggle={(done) => toggleIssue(issue.id, done)}
-                      onJump={jump}
-                      onEdit={openEntityEditor}
-                    />
-                  ))}
+                  {reviewRows.map(({ issue, check, id }) =>
+                    issue ? (
+                      <ReviewIssueCard
+                        key={id}
+                        issue={issue}
+                        entity={draft.entities.find(
+                          (entity) => entity.id === issue.entityId,
+                        )}
+                        done={issueDone(issue.id)}
+                        blockers={blockersOf(issue.id)}
+                        disabled={!editable || busy}
+                        labelFor={labelFor}
+                        onToggle={(done) => toggleIssue(issue.id, done)}
+                        onJump={jump}
+                        onEdit={openEntityEditor}
+                      />
+                    ) : check ? (
+                      <ReviewCheckCard
+                        key={id}
+                        check={check}
+                        disabled={!editable || busy}
+                        onAction={fixCheck}
+                      />
+                    ) : null,
+                  )}
+                  <li className={progress.approved ? "is-resolved" : ""}>
+                    <strong>
+                      {progress.approved ? "✓ 확인 완료" : "○ 완료 대기"} · 최종
+                      저장·승인
+                    </strong>
+                    <p>
+                      {progress.approved
+                        ? "전체 확인과 저장·승인이 완료되어 게시할 수 있습니다."
+                        : "전체 확인 완료를 누르면 확인 항목을 모두 체크하고 현재 번역을 저장·승인합니다. 수정 필요 항목은 먼저 해결해 주세요."}
+                    </p>
+                  </li>
                 </ul>
                 {!issues.length && (
                   <p className="empty-state">
@@ -1265,18 +1363,11 @@ function TranslationWorkspace({
               </button>
               <button
                 className="primary-button"
-                disabled={!editable || !complete || busy}
-                title={
-                  editable && !complete
-                    ? missing
-                      ? `영문이 비어 있는 항목이 ${missing}개 있습니다.`
-                      : (reviewErrors[0] ??
-                        `확인 필요 항목 ${remaining}개가 남았습니다.`)
-                    : undefined
-                }
-                onClick={() => save(true)}
+                disabled={!editable || busy}
+                title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
+                onClick={completeAllIssues}
               >
-                검사 완료
+                {progress.approved ? "전체 확인 완료됨" : "전체 확인 완료"}
               </button>
               <span className="footer-divider" aria-hidden="true" />
               <label htmlFor="publish-scope">게시 범위</label>
@@ -1297,7 +1388,7 @@ function TranslationWorkspace({
                 title={
                   publishTargets.length
                     ? undefined
-                    : "검사 완료된 기사만 게시할 수 있습니다."
+                    : "전체 확인 완료된 기사만 게시할 수 있습니다."
                 }
                 onClick={publish}
               >
@@ -1306,12 +1397,7 @@ function TranslationWorkspace({
             </div>
             <div className="footer-help">
               <details className="footer-guidance">
-                <summary>
-                  작업 안내
-                  {reviewErrors.length
-                    ? ` · 수정 필요 ${reviewErrors.length}건`
-                    : ""}
-                </summary>
+                <summary>작업 안내</summary>
                 <p role="status">{footerHint}</p>
               </details>
             </div>
@@ -1343,8 +1429,8 @@ function TranslationWorkspace({
             </ul>
           )}
           <p className="hint">
-            수정 내용은 임시저장 또는 검사 완료 시 서버에 저장됩니다. 확인 필요
-            항목은 우측 확인 필요 영역에서 확인 완료를 체크해 주세요.
+            수정 내용은 임시저장 또는 전체 확인 완료 시 서버에 저장됩니다. 확인
+            필요 항목은 우측 확인 필요 영역에서 확인 완료를 체크해 주세요.
           </p>
           {draft?.entities
             .filter((entity) =>
@@ -1527,9 +1613,10 @@ function TranslationWorkspace({
               검토합니다.
             </li>
             <li>
-              전체 확인 완료는 현재 기사의 확인 항목을 체크합니다. 검사 완료와
-              게시는 각 버튼으로 진행합니다. 빈 번역과 명칭 불일치는 수정해야
-              검사 완료할 수 있습니다.
+              전체 확인 완료는 현재 기사의 확인 항목 체크·최종 검사·저장·승인을
+              함께 처리합니다. 빈 번역·명칭 불일치·분류·게시일·이미지 오류는
+              목록에서 먼저 해결해야 합니다. 완료 후 현재 기사 게시 버튼이
+              활성화되며, 공개는 게시 버튼으로 진행합니다.
             </li>
           </ul>
         </WorkspaceDialog>

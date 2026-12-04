@@ -83,7 +83,12 @@ function normalizeReviewLocations(
   segments: ReviewSegment[],
 ) {
   const locationsByUnit = orgUnitLocations(segments);
-  const sourceLocations = (source: string) => locationsByUnit.get(source) ?? [];
+  const sourceLocations = (source: string) => {
+    const unit = ORG_UNITS.find(
+      (unit) => normalizeSource(unit.ko) === normalizeSource(source),
+    );
+    return locationsByUnit.get(unit?.ko ?? source) ?? [];
+  };
   // Remove old inferred locations in subject-only paragraphs before completing
   // occurrences, so bulk name edits cannot rewrite ordinary research terms.
   original = original.flatMap((entity) => {
@@ -96,7 +101,9 @@ function normalizeReviewLocations(
       );
     if (!automatic) return [entity];
     const keys = new Set(
-      sourceLocations(entity.source).map((segment) => segment.key),
+      sourceLocations(entity.officialSource ?? entity.source).map(
+        (segment) => segment.key,
+      ),
     );
     if (!segments.length) return [entity];
     if (
@@ -120,7 +127,9 @@ function normalizeReviewLocations(
   // human/model uncertainties, but retire false checks without retranslating.
   const retained = issues.flatMap((issue) => {
     if (!segments.length || !isGeneratedOrgUnitIssue(issue)) return [issue];
-    const unit = ORG_UNITS.find((unit) => unit.ko === issue.source);
+    const unit = ORG_UNITS.find(
+      (unit) => normalizeSource(unit.ko) === normalizeSource(issue.source!),
+    );
     if (!unit) return [issue];
     const entity = original.find((entity) => entity.id === issue.entityId);
     const expected = entity?.canonicalEn ?? issue.expected!;
@@ -178,8 +187,12 @@ function normalizeReviewLocations(
           other.id !== entity.id &&
           normalizeSource(other.source) === normalizeSource(entity.source),
       )
-        ? (ORG_UNITS.some((unit) => unit.ko === entity.source)
-            ? sourceLocations(entity.source)
+        ? (ORG_UNITS.some(
+            (unit) =>
+              normalizeSource(unit.ko) ===
+              normalizeSource(entity.officialSource ?? entity.source),
+          )
+            ? sourceLocations(entity.officialSource ?? entity.source)
             : segments.filter((segment) =>
                 normalizeSource(segment.ko).includes(
                   normalizeSource(entity.source),

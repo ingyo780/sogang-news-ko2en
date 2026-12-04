@@ -1,4 +1,5 @@
 // Pure operations shared by the editor preview and the server's authoritative save.
+import type { ReviewCheck } from './review-checks.js';
 export type ReviewEntity = {
   id: string;
   identity: string;
@@ -104,6 +105,8 @@ export function matchingOrgUnits<T extends { ko: string }>(
         if (/[\p{L}\p{N}]$/u.test(before)) continue;
         if (isOtherUniversity(before)) continue;
         const tail = after.replace(/^\s+/, '');
+        // A council/association made up of units is a separate organization.
+        if (/^(?:협의회|연합회|협회)/u.test(tail)) continue;
         const department =
           /^(?:학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
             tail,
@@ -426,13 +429,37 @@ export function applyEntityChanges(
   };
 }
 
-export function entityReviewErrors(
+export function entityReviewChecks(
   segments: ReviewSegment[],
   entities: ReviewEntity[],
   issues: ReviewIssue[],
 ) {
-  const errors: string[] = [];
+  const checks: ReviewCheck[] = [];
+  const add = (
+    id: string,
+    key: string,
+    message: string,
+    entity?: ReviewEntity,
+    issue?: ReviewIssue,
+  ) => {
+    checks.push({
+      id,
+      key,
+      message,
+      label: '명칭·표기 수정',
+      code: 'REVIEW_ENTITY_INCONSISTENT',
+      resolved: false,
+      action: entity?.occurrences.some(
+        (occurrence) => occurrence.role === 'name',
+      )
+        ? 'name'
+        : 'edit',
+      ...(entity ? { entityId: entity.id } : {}),
+      ...(issue ? { issueId: issue.id } : {}),
+    });
+  };
   for (const entity of entities) {
+    const issue = issues.find((entry) => entry.entityId === entity.id);
     const names = entity.occurrences.filter(
       (occurrence) => occurrence.role === 'name',
     );
@@ -440,7 +467,13 @@ export function entityReviewErrors(
       new Set(names.map((occurrence) => normalizeName(occurrence.text))).size >
       1
     )
-      errors.push(`'${entity.source}'의 영문 표기를 하나로 통일해 주세요.`);
+      add(
+        `entity-spellings:${entity.id}`,
+        names[0]?.key ?? issue?.key ?? '',
+        `'${entity.source}'의 영문 표기를 하나로 통일해 주세요.`,
+        entity,
+        issue,
+      );
     if (
       entity.canonicalEn &&
       names.some(
@@ -448,8 +481,16 @@ export function entityReviewErrors(
           normalizeName(occurrence.text) !== normalizeName(entity.canonicalEn!),
       )
     )
-      errors.push(
+      add(
+        `entity-canonical:${entity.id}`,
+        names.find(
+          (occurrence) =>
+            normalizeName(occurrence.text) !==
+            normalizeName(entity.canonicalEn!),
+        )!.key,
         `'${entity.source}'을 확정 표기 '${entity.canonicalEn}'으로 수정해 주세요.`,
+        entity,
+        issue,
       );
   }
   for (const issue of issues) {
@@ -472,10 +513,28 @@ export function entityReviewErrors(
         segment &&
         !normalizeName(segment.en).includes(normalizeName(expected))
       )
-        errors.push(
+        add(
+          `issue-expected:${issue.id}:${key}`,
+          key,
           `'${issue.source ?? '명칭'}'의 확정 표기 '${expected}'이 번역문에 필요합니다.`,
+          entity,
+          issue,
         );
     }
   }
-  return [...new Set(errors)];
+  return checks;
+}
+
+export function entityReviewErrors(
+  segments: ReviewSegment[],
+  entities: ReviewEntity[],
+  issues: ReviewIssue[],
+) {
+  return [
+    ...new Set(
+      entityReviewChecks(segments, entities, issues).map(
+        (check) => check.message,
+      ),
+    ),
+  ];
 }

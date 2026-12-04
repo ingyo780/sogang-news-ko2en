@@ -343,18 +343,25 @@ try {
     'UPDATE "Article" SET "status"=\'IN_REVIEW\' WHERE "id"=$1',
     [historyArticle.id],
   );
-  const approvedWithoutDate = await api(
+  const approvalWithoutDate = await api(
     `${historyArticle.id}/approve`,
     'POST',
     { expectedUpdatedAt: historyArticle.updatedAt },
   );
-  assert.equal(approvedWithoutDate.status, 200);
+  assert.equal(approvalWithoutDate.status, 409);
   assert.equal(
-    (await api(`${historyArticle.id}/publish`, 'POST')).body.code,
+    approvalWithoutDate.body.code,
     'SOURCE_PUBLICATION_DATE_MISSING',
   );
+  assert.ok(
+    approvalWithoutDate.body.checks.some((check) => check.id === 'source-date'),
+  );
+  assert.equal(
+    (await api(`${historyArticle.id}/publish`, 'POST')).body.code,
+    'ARTICLE_NOT_APPROVED',
+  );
   const corrected = await api(`${historyArticle.id}/source-date`, 'PATCH', {
-    expectedUpdatedAt: approvedWithoutDate.body.updatedAt,
+    expectedUpdatedAt: historyArticle.updatedAt,
     publishedAt: sourceDate,
   });
   assert.equal(corrected.status, 200);
@@ -365,7 +372,7 @@ try {
   assert.equal(
     (
       await api(`${historyArticle.id}/source-date`, 'PATCH', {
-        expectedUpdatedAt: approvedWithoutDate.body.updatedAt,
+        expectedUpdatedAt: historyArticle.updatedAt,
         publishedAt: sourceDate,
       })
     ).body.code,
@@ -561,7 +568,7 @@ try {
   );
   // A direct approval and an approval with edits both use the public endpoint.
   await connection.query(
-    'UPDATE "Article" SET "status"=\'IN_REVIEW\', "contentBlocks"=$2 WHERE "id"=$1',
+    'UPDATE "Article" SET "status"=\'IN_REVIEW\', "category"=\'NEWS\', "publishedAt"=$3, "contentBlocks"=$2 WHERE "id"=$1',
     [
       invalidId,
       JSON.stringify([
@@ -572,6 +579,7 @@ try {
           textEn: 'Approved without edits',
         },
       ]),
+      sourceDate,
     ],
   );
   const simple = (await api(invalidId)).body;
@@ -582,6 +590,20 @@ try {
       })
     ).body.status,
     'APPROVED',
+  );
+  // An image failure must be visible before approval, with no partial save.
+  const samplePath = path.join(imageDirectory, `${imageId}.${extension}`);
+  await fs.writeFile(samplePath, Buffer.from('invalid image'));
+  const missingImageApproval = await api(`${articleId}/approve`, 'POST', {
+    expectedUpdatedAt: current.updatedAt,
+  });
+  assert.equal(missingImageApproval.status, 409);
+  assert.equal(missingImageApproval.body.code, 'PUBLICATION_IMAGE_UNAVAILABLE');
+  assert.equal(missingImageApproval.body.checks[0].key, `image:${imageId}`);
+  assert.equal((await api(articleId)).body.reviewedAt, null);
+  await fs.writeFile(samplePath, sample);
+  pass(
+    'invalid local images are reported in the review checklist without saving approval',
   );
   const edited = await api(`${articleId}/approve`, 'POST', {
     expectedUpdatedAt: current.updatedAt,

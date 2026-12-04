@@ -178,6 +178,16 @@ describe('entity-linked review edits', () => {
 
 describe('organization mentions in research articles', () => {
   it.each([
+    'G-LAMP사업단 협의회 회장상',
+    'G-LAMP 사업단협의회 회장상',
+    'G-LAMP 사업단 연합회 소식',
+  ])(
+    'does not impose a campus unit name on a different council: %s',
+    (text) => {
+      expect(matchingOrgUnits(text, [{ ko: 'G-LAMP사업단' }])).toEqual([]);
+    },
+  );
+  it.each([
     '빛과 화학 정보를 연결하고 화학 자극에 반응한다.',
     '박사학위와 수학적 모델, 물리학적 특성 및 생명과학 연구',
     '화학과학의 발전과 화학 부작용을 연구했다.',

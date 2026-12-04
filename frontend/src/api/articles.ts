@@ -10,7 +10,7 @@ import type {
   CollectionBatch,
   CollectionBatchSummary,
 } from "../types";
-import { ApiError } from "../utils/apiError.ts";
+import { ApiError, readReviewChecks } from "../utils/apiError.ts";
 
 export interface TranslationConfiguration {
   configured: boolean;
@@ -46,6 +46,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           ? message.filter((item) => typeof item === "string").join(" ")
           : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
       response.status,
+      readReviewChecks(
+        body && typeof body === "object" && "checks" in body
+          ? body.checks
+          : null,
+      ),
     );
   }
   if (body === null)
