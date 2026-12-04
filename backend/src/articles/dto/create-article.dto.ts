@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsDateString,
   IsString,
   IsUrl,
@@ -15,11 +16,20 @@ import {
 import type { ArticleContentBlock } from '../article.types.js';
 import { ContentBlocksValidator } from '../validation/content-blocks.validator.js';
 import { CreateArticleImageDto } from './create-article-image.dto.js';
+import { ArticleCategory } from '../../generated/prisma/client.js';
 
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class CreateArticleDto {
+  @ValidateIf((_, value: unknown) => value !== null)
+  @IsString()
+  @Matches(/^\d{1,30}$/u)
+  sourceBoardId: string | null = null;
+
+  @IsEnum(ArticleCategory)
+  category: ArticleCategory = 'UNKNOWN';
+
   @Transform(trimString)
   @IsUrl({
     protocols: ['https', 'http'],

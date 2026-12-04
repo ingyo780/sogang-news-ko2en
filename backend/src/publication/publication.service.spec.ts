@@ -9,6 +9,8 @@ import type { PublicationSnapshot } from './publication.types.js';
 
 function setup(enabled = true) {
   const snapshot: PublicationSnapshot = {
+    category: 'NEWS',
+    wordpressCategoryId: 3,
     title: 'English title',
     sourceUrl: 'https://www.sogang.ac.kr/ko/detail/123',
     sourceRegisteredAt: '2026-11-20T15:30:00.000Z',
@@ -87,6 +89,7 @@ function setup(enabled = true) {
       link: 'http://localhost:8080/?p=100',
       status: fields.status,
       date_gmt: '2026-11-20T15:30:00',
+      categories: [3],
     })),
     findPost: vi.fn(async () => null),
   };
@@ -106,6 +109,25 @@ function setup(enabled = true) {
 }
 
 describe('publication retries', () => {
+  it('keeps a category mismatch uncertain and never duplicates the post', async () => {
+    const { service, job, wordpress } = setup();
+    wordpress.uploadImage.mockResolvedValue({
+      id: 1,
+      url: 'http://localhost:8080/image.png',
+    });
+    wordpress.updatePost.mockResolvedValue({
+      id: 100,
+      link: 'http://localhost:8080/?p=100',
+      status: 'publish',
+      date_gmt: '2026-11-20T15:30:00',
+      categories: [99],
+    });
+    await service.tick();
+    expect(job.state).toBe('UNKNOWN');
+    expect(job.errorCode).toBe('WORDPRESS_CATEGORY_MISMATCH');
+    await service.tick();
+    expect(wordpress.createDraft).toHaveBeenCalledTimes(1);
+  });
   it('uses the original date and records completion separately', async () => {
     const { service, job, wordpress } = setup();
     wordpress.uploadImage.mockResolvedValue({

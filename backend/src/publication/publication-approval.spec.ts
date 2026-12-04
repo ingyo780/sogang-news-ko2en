@@ -9,8 +9,9 @@ function setup() {
     id: '11111111-1111-4111-8111-111111111111',
     sourceUrl: 'https://www.sogang.ac.kr/ko/detail/1',
     status: 'APPROVED',
+    category: 'NEWS',
     updatedAt: new Date('2026-12-01T00:00:00Z'),
-    publishedAt: null,
+    publishedAt: null as Date | null,
     contentVersion: 2,
     reviewedVersion: 2 as number | null,
     reviewedAt: new Date() as Date | null,
@@ -39,6 +40,15 @@ function setup() {
 }
 
 describe('publication approval boundary', () => {
+  it('blocks an unclassified article before creating a remote post', async () => {
+    const { service, article, prisma } = setup();
+    article.publishedAt = new Date('2026-11-20');
+    article.category = 'UNKNOWN';
+    await expect(service.start(article.id)).rejects.toMatchObject({
+      response: { code: 'ARTICLE_CATEGORY_MISSING' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
   it.each([null, 1])(
     'rejects missing or stale reviewed version %s before creating a publication',
     async (reviewedVersion) => {

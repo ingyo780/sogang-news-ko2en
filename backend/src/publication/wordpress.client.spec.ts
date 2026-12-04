@@ -14,6 +14,20 @@ function client() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('WordPress client failure semantics', () => {
+  it('maps the logical category by exact slug and rejects an absent mapping', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 8, slug: 'research-highlights' }])),
+      )
+      .mockResolvedValueOnce(new Response('[]'));
+    vi.stubGlobal('fetch', request);
+    expect(await client().getCategoryId('RESEARCH')).toBe(8);
+    await expect(client().getCategoryId('PEOPLE')).rejects.toMatchObject({
+      code: 'WORDPRESS_CATEGORY_MISSING',
+      uncertain: false,
+    });
+  });
   it('creates a draft with a stable article identifier and blocks redirects', async () => {
     const request = vi.fn().mockResolvedValue(
       new Response(

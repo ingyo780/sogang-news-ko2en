@@ -49,6 +49,8 @@ export type ArticleContentBlock =
 export interface Article {
   id: string; // UUID 문자열
   sourceUrl: string;
+  sourceBoardId: string | null;
+  category: ArticleCategory;
 
   contentBlocks: ArticleContentBlock[];
   images: ArticleImage[];
@@ -66,6 +68,47 @@ export interface Article {
   translationInstructions: string | null;
   reviewIssues: ReviewIssue[];
   reviewEntities?: ReviewEntity[];
+}
+
+export type ArticleCategory = "NEWS" | "PEOPLE" | "RESEARCH" | "UNKNOWN";
+export type CollectionBatchState =
+  | "DISCOVERING"
+  | "READY"
+  | "COLLECTING"
+  | "COMPLETED"
+  | "PARTIAL"
+  | "FAILED"
+  | "CANCELLED";
+export interface CollectionBatchSummary {
+  id: string;
+  startDate: string;
+  endDate: string;
+  categories: ArticleCategory[];
+  state: CollectionBatchState;
+  createdAt: string;
+}
+export interface CollectionBatchItem {
+  sourceId: string;
+  sourceUrl: string;
+  titleKo: string;
+  category: ArticleCategory;
+  publishedAt: string | null;
+  state:
+    "PENDING" | "RUNNING" | "EXTRACTED" | "DATABASE" | "FAILED" | "SKIPPED";
+  articleId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  article: ArticleSummary | null;
+}
+export interface CollectionBatch extends CollectionBatchSummary {
+  cancelRequested: boolean;
+  discoveryComplete: boolean;
+  scannedPages: number;
+  total: number;
+  counts: Partial<Record<CollectionBatchItem["state"], number>>;
+  error: { code: string; message: string } | null;
+  items: CollectionBatchItem[];
+  nextCursor: string | null;
 }
 
 export interface Publication {

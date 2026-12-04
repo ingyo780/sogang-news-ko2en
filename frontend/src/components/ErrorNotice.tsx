@@ -13,6 +13,7 @@ export default function ErrorNotice({
   onReview,
   onSourceDate,
   onCheckPublication,
+  onCategory,
 }: {
   error: unknown;
   context: ErrorContext;
@@ -22,6 +23,7 @@ export default function ErrorNotice({
   onReview?: () => void;
   onSourceDate?: () => void;
   onCheckPublication?: () => void;
+  onCategory?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const info = asApiError(error);
@@ -35,9 +37,11 @@ export default function ErrorNotice({
           ? onReview
           : guide.action === "source-date"
             ? onSourceDate
-            : guide.action === "publication"
-              ? onCheckPublication
-              : undefined;
+            : guide.action === "category"
+              ? onCategory
+              : guide.action === "publication"
+                ? onCheckPublication
+                : undefined;
   return (
     <div className="error-notice" role="alert">
       <strong>{guide.title}</strong>
@@ -46,7 +50,9 @@ export default function ErrorNotice({
       <div className="error-actions">
         {action && <button onClick={action}>{guide.label}</button>}
         {!action &&
-          (guide.action === "review" || guide.action === "source-date") &&
+          (guide.action === "review" ||
+            guide.action === "source-date" ||
+            guide.action === "category") &&
           articleId && (
             <Link to={`/translate?ids=${articleId}`}>{guide.label}</Link>
           )}

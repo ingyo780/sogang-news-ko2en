@@ -1,4 +1,7 @@
-import type { ArticleStatus } from '../generated/prisma/client.js';
+import type {
+  ArticleStatus,
+  ArticleCategory,
+} from '../generated/prisma/client.js';
 import type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
 export type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
 
@@ -24,6 +27,8 @@ export interface ArticleImageResponse {
 export interface ArticleResponse {
   id: string;
   sourceUrl: string;
+  sourceBoardId: string | null;
+  category: ArticleCategory;
   contentBlocks: ArticleContentBlock[];
   images: ArticleImageResponse[];
   authorName: string | null;

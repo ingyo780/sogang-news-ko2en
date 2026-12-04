@@ -6,6 +6,8 @@ export interface PublicationImage {
 }
 
 export interface PublicationSnapshot {
+  category?: import('../articles/article-category.js').KnownCategory;
+  wordpressCategoryId?: number;
   title: string;
   sourceUrl: string;
   sourceRegisteredAt: string | null;
@@ -26,6 +28,7 @@ export interface WordPressPost {
   link: string;
   status: string;
   date_gmt?: string;
+  categories?: number[];
 }
 
 export interface PublicationResponse {

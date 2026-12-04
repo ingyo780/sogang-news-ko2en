@@ -11,6 +11,9 @@ import { formatDate, statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
 import ErrorNotice from "../components/ErrorNotice";
 import { ApiError, asApiError } from "../utils/apiError";
+import CategoryTabs from "../components/CategoryTabs";
+import { categoryLabels, filterCategory } from "../utils/articleCategory";
+import type { CategoryFilter } from "../utils/articleCategory";
 
 type Tab = "ready" | "publishing" | "published" | "failed";
 const tabs: { id: Tab; label: string; statuses: ArticleStatus[] }[] = [
@@ -35,6 +38,7 @@ const phaseLabel: Record<string, string> = {
 export default function PublicationsPage() {
   const location = useLocation();
   const [tab, setTab] = useState<Tab>("ready");
+  const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [jobs, setJobs] = useState<Record<string, Publication>>({});
   const [jobErrors, setJobErrors] = useState<Record<string, ApiError>>({});
@@ -104,6 +108,13 @@ export default function PublicationsPage() {
         selected.map(
           (id) => articles.find((article) => article.id === id)?.titleKo ?? id,
         ),
+        selected.map(
+          (id) =>
+            categoryLabels[
+              articles.find((article) => article.id === id)?.category ??
+                "UNKNOWN"
+            ],
+        ),
       )
     )
       return;
@@ -140,7 +151,10 @@ export default function PublicationsPage() {
     // 재시도는 다시 게시하는 것이므로 확인한다. 결과 확인(UNKNOWN)은 게시하지 않는다.
     if (
       article.status === "UPLOAD_FAILED" &&
-      !confirmPublish([article.titleKo])
+      !confirmPublish(
+        [article.titleKo],
+        [categoryLabels[article.category ?? "UNKNOWN"]],
+      )
     )
       return;
     running.current = true;
@@ -200,10 +214,13 @@ export default function PublicationsPage() {
       setBusy(false);
     }
   }
-  const rows = articles.filter((article) =>
+  const filteredArticles = filterCategory(articles, category);
+  const rows = filteredArticles.filter((article) =>
     tabs.find((item) => item.id === tab)!.statuses.includes(article.status),
   );
-  const ready = articles.filter((article) => article.status === "APPROVED");
+  const ready = filteredArticles.filter(
+    (article) => article.status === "APPROVED",
+  );
   const allSelected =
     ready.length > 0 && ready.every((article) => selected.includes(article.id));
   return (
@@ -264,7 +281,7 @@ export default function PublicationsPage() {
           >
             {item.label} (
             {
-              articles.filter((article) =>
+              filteredArticles.filter((article) =>
                 item.statuses.includes(article.status),
               ).length
             }
@@ -272,6 +289,15 @@ export default function PublicationsPage() {
           </button>
         ))}
       </div>
+      <CategoryTabs
+        articles={articles}
+        value={category}
+        disabled={busy}
+        onChange={(value) => {
+          setCategory(value);
+          setSelected([]);
+        }}
+      />
       {tab === "ready" && (
         <div className="selection-toolbar">
           <label>
@@ -328,6 +354,9 @@ export default function PublicationsPage() {
               <div className="workflow-content">
                 <span className="status-badge">
                   {statusLabel[article.status]}
+                </span>
+                <span className="category-badge">
+                  {categoryLabels[article.category ?? "UNKNOWN"]}
                 </span>
                 <h2>
                   <Link to={`/articles/${article.id}`}>{article.titleKo}</Link>

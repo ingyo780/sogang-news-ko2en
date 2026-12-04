@@ -19,6 +19,7 @@ import { normalizeArticleUrl } from './sogang-url.js';
 import type { CollectionResult } from './collection.types.js';
 import type { StoredArticleFiles } from './image-storage.service.js';
 import { CollectionHistoryService } from './collection-history.service.js';
+import { categoryForBoard } from '../articles/article-category.js';
 
 @Injectable()
 export class CollectionService {
@@ -83,6 +84,8 @@ export class CollectionService {
       batch = await this.storage.stage(articleId, extracted);
       const input = plainToInstance(CreateArticleDto, {
         sourceUrl: url,
+        sourceBoardId: extracted.sourceBoardId,
+        category: categoryForBoard(extracted.sourceBoardId),
         contentBlocks: extracted.contentBlocks,
         images: batch.images,
         authorName: extracted.authorName,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CollectedArticle } from "../types";
 import { statusLabel } from "../utils/articleStatus";
+import { categoryLabels } from "../utils/articleCategory";
 
 interface Props {
   articles: CollectedArticle[];
@@ -74,7 +75,9 @@ export default function ArticleList({
           <p className="empty-state">
             URL 또는 기간으로 기사를 가져오세요.
             <br />
-            <span className="hint">현재는 URL 수집만 지원합니다.</span>
+            <span className="hint">
+              수집 이력에서도 저장 기사를 추가할 수 있습니다.
+            </span>
           </p>
         )}
         <ul>
@@ -100,6 +103,9 @@ export default function ArticleList({
                     원문 등록일: {registeredDate(article.publishedAt)}
                   </span>
                   <span className="collection-badges">
+                    <span className="category-badge">
+                      {categoryLabels[article.category ?? "UNKNOWN"]}
+                    </span>
                     <span
                       className={`collection-origin ${article.collectionOrigin}`}
                     >

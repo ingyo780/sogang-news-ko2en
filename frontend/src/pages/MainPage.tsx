@@ -7,14 +7,25 @@ import { ApiError, asApiError } from "../utils/apiError";
 import { loadWorkspace, persistWorkspace } from "../utils/collectionWorkspace";
 import ArticleList from "../components/ArticleList";
 import TranslationPanel from "../components/TranslationPanel";
+import PeriodCollectionPanel from "../components/PeriodCollectionPanel";
+import CategoryTabs from "../components/CategoryTabs";
+import { filterCategory } from "../utils/articleCategory";
+import type { CategoryFilter } from "../utils/articleCategory";
 import type { CollectedArticle } from "../types";
 import { normalizeArticleUrl } from "../utils/articleUrl";
 
 function MainPage() {
-  const [mode, setMode] = useState<"url" | "period">("url");
+  const [mode, setMode] = useState<"url" | "period">(() => {
+    try {
+      return localStorage.getItem("sogang.collection-mode.v1") === "period"
+        ? "period"
+        : "url";
+    } catch {
+      return "url";
+    }
+  });
   const [url, setUrl] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [workspace, setWorkspace] = useState(loadWorkspace);
   const [records, setRecords] = useState<Record<string, CollectedArticle>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -35,6 +46,14 @@ function MainPage() {
   const selectedUrls = articles
     .filter((article) => workspace.selectedIds.includes(article.id))
     .map((article) => article.sourceUrl);
+  const visibleArticles = filterCategory(articles, category);
+  useEffect(() => {
+    try {
+      localStorage.setItem("sogang.collection-mode.v1", mode);
+    } catch {
+      /* Server-side history remains available. */
+    }
+  }, [mode]);
   useEffect(() => {
     const saved = persistWorkspace(workspace);
     queueMicrotask(() => setStorageFailed(!saved));
@@ -192,54 +211,34 @@ function MainPage() {
               기간 선택
             </button>
           </div>
-          <form onSubmit={handleCollect}>
-            <div hidden={mode !== "url"}>
-              <label htmlFor="article-url">개별 기사 URL</label>
-              <input
-                id="article-url"
-                type="url"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                placeholder="https://www.sogang.ac.kr/ko/detail/기사번호"
-                disabled={loading}
-                required={mode === "url"}
-              />
-            </div>
-            <div hidden={mode !== "period"}>
-              <div className="date-inputs">
-                <label>
-                  시작일
-                  <input
-                    type="date"
-                    disabled={mode !== "period"}
-                    value={startDate}
-                    max={endDate || undefined}
-                    onChange={(event) => setStartDate(event.target.value)}
-                  />
-                </label>
-                <label>
-                  종료일
-                  <input
-                    type="date"
-                    disabled={mode !== "period"}
-                    value={endDate}
-                    min={startDate || undefined}
-                    onChange={(event) => setEndDate(event.target.value)}
-                  />
-                </label>
+          {mode === "url" ? (
+            <form onSubmit={handleCollect}>
+              <div hidden={mode !== "url"}>
+                <label htmlFor="article-url">개별 기사 URL</label>
+                <input
+                  id="article-url"
+                  type="url"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                  placeholder="https://www.sogang.ac.kr/ko/detail/기사번호"
+                  disabled={loading}
+                  required={mode === "url"}
+                />
               </div>
-              <p className="hint">
-                원문 등록일 기준 · 기간 수집은 연결 예정입니다.
-              </p>
-            </div>
-            <button
-              className="collect-button"
-              type="submit"
-              disabled={loading || restoring || mode === "period"}
-            >
-              {loading ? "기사 수집 중…" : "기사 가져오기"}
-            </button>
-          </form>
+              <button
+                className="collect-button"
+                type="submit"
+                disabled={loading || restoring}
+              >
+                {loading ? "기사 수집 중…" : "기사 가져오기"}
+              </button>
+            </form>
+          ) : (
+            <PeriodCollectionPanel
+              existingIds={workspace.ids}
+              onAdd={addToWorkspace}
+            />
+          )}
           <div className="feedback" role="status" aria-live="polite">
             {loading ? "기사를 가져오고 있습니다. 잠시 기다려 주세요." : notice}
           </div>
@@ -264,8 +263,13 @@ function MainPage() {
               확인하세요. 기사는 수집 이력에서 다시 추가할 수 있습니다.
             </p>
           )}
-          <ArticleList
+          <CategoryTabs
             articles={articles}
+            value={category}
+            onChange={setCategory}
+          />
+          <ArticleList
+            articles={visibleArticles}
             selectedUrls={selectedUrls}
             highlightedId={highlightedId}
             onToggle={toggleArticle}
@@ -273,20 +277,20 @@ function MainPage() {
           <div className="list-actions">
             <button
               type="button"
-              disabled={!articles.length}
+              disabled={!visibleArticles.length}
               onClick={() =>
                 setWorkspace((old) => ({
                   ...old,
                   selectedIds: [
                     ...new Set([
                       ...old.selectedIds,
-                      ...articles.map((article) => article.id),
+                      ...visibleArticles.map((article) => article.id),
                     ]),
                   ],
                 }))
               }
             >
-              전체 선택
+              현재 분류 전체 선택
             </button>
             <button
               type="button"

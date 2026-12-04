@@ -20,8 +20,11 @@ export class SourceClient {
     ]);
   }
 
-  async download(value: string, kind: 'article' | 'image'): Promise<Buffer> {
-    const limit = kind === 'article' ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
+  async download(
+    value: string,
+    kind: 'article' | 'image' | 'list',
+  ): Promise<Buffer> {
+    const limit = kind !== 'image' ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
     const signal = AbortSignal.timeout(20000);
     let url = allowedSourceUrl(value, kind);
     try {
@@ -31,7 +34,12 @@ export class SourceClient {
           redirect: 'manual',
           headers: {
             'User-Agent': 'SogangNewsKo2En/0.1',
-            Accept: kind === 'article' ? 'text/html' : 'image/*',
+            Accept:
+              kind === 'list'
+                ? 'application/json'
+                : kind === 'article'
+                  ? 'text/html'
+                  : 'image/*',
           },
         });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -71,7 +79,8 @@ export class SourceClient {
             !/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/u.test(
               contentType,
             )) ||
-          (kind === 'image' && contentType.includes('text/html'))
+          (kind === 'image' && contentType.includes('text/html')) ||
+          (kind === 'list' && !/^application\/json(?:;|$)/u.test(contentType))
         ) {
           await response.body?.cancel();
           throw new BadGatewayException({
@@ -123,7 +132,7 @@ export class SourceClient {
     }
   }
 
-  private tooLarge(kind: 'article' | 'image') {
+  private tooLarge(kind: 'article' | 'image' | 'list') {
     return new BadGatewayException({
       code: 'SOURCE_SIZE_EXCEEDED',
       message:

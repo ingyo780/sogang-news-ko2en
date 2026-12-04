@@ -24,9 +24,18 @@ enum ArticleStatus {
   UPLOAD_UNKNOWN
 }
 
+enum ArticleCategory {
+  NEWS
+  PEOPLE
+  RESEARCH
+  UNKNOWN
+}
+
 model Article {
   id                      String         @id @default(uuid()) @db.Uuid
   sourceUrl               String         @unique @db.VarChar(2048)
+  sourceBoardId           String?        @db.VarChar(30)
+  category                ArticleCategory @default(UNKNOWN)
   contentBlocks           Json
   authorName              String?        @db.VarChar(200)
   status                  ArticleStatus  @default(COLLECTED)
@@ -44,6 +53,63 @@ model Article {
   collectionHistory       CollectionHistory?
 
   @@index([status, id])
+  @@index([category, status, id])
+}
+
+enum CollectionBatchState {
+  DISCOVERING
+  READY
+  COLLECTING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum CollectionItemState {
+  PENDING
+  RUNNING
+  EXTRACTED
+  DATABASE
+  FAILED
+  SKIPPED
+}
+
+model CollectionBatch {
+  id                 String @id @db.Uuid
+  startDate          String @db.VarChar(10)
+  endDate            String @db.VarChar(10)
+  categories         ArticleCategory[]
+  state              CollectionBatchState @default(DISCOVERING)
+  scanCategory       Int @default(0)
+  scanPage           Int @default(1)
+  scannedPages       Int @default(0)
+  discoveryComplete  Boolean @default(false)
+  cancelRequested    Boolean @default(false)
+  owner              String? @db.Uuid
+  leaseUntil         DateTime? @db.Timestamptz(3)
+  errorCode          String? @db.VarChar(100)
+  errorMessage       String? @db.VarChar(500)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+  items              CollectionBatchItem[]
+  @@index([state, createdAt])
+}
+
+model CollectionBatchItem {
+  batchId       String @db.Uuid
+  batch         CollectionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  sourceId      String @db.VarChar(30)
+  sourceUrl     String @db.VarChar(2048)
+  titleKo       String
+  category      ArticleCategory
+  publishedAt   DateTime? @db.Timestamptz(3)
+  state         CollectionItemState @default(PENDING)
+  articleId     String? @db.Uuid
+  errorCode     String? @db.VarChar(100)
+  errorMessage  String? @db.VarChar(500)
+  @@id([batchId, sourceId])
+  @@index([batchId, state, sourceId])
 }
 
 enum PublicationState {

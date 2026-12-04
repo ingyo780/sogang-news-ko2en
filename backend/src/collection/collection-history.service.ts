@@ -33,6 +33,8 @@ export class CollectionHistoryService {
 
   async list(query: ListCollectionHistoryDto) {
     const conditions: Prisma.CollectionHistoryWhereInput[] = [];
+    if (query.category)
+      conditions.push({ article: { category: query.category } });
     if (query.status) conditions.push({ article: { status: query.status } });
     if (query.q)
       conditions.push({

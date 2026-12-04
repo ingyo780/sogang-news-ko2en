@@ -59,6 +59,15 @@ npm run start:dev
 
 ## 실패와 재시도
 
+기사 분류는 `NEWS → sogang-news`, `PEOPLE → sogang-people`, `RESEARCH → research-highlights`로 연결합니다. `setup.php`가 없는 카테고리를 준비하고 게시기는 정확한 슬러그로 ID를 조회해 작업 스냅샷에 고정합니다. 카테고리 연결이 없으면 원격 글을 만들기 전에 거절합니다. WordPress 응답의 분류도 확인하며 불일치하면 결과 확인 상태로 유지합니다. 목록의 All News·Sogang News·Sogang People·Research Highlights 탭은 원문 게시일 기준 최신순으로 표시하고 분류 내 검색과 페이지 이동을 유지합니다.
+
+기존 **로컬** 게시물의 분류만 복원하려면 백엔드의 DB 마이그레이션·원문 분류 복원과 WordPress `setup.php`를 적용한 뒤 실행합니다. 첫 명령은 조회만 하며 두 번째는 확인한 기존 글의 카테고리를 수정합니다. 날짜와 본문이 보존되는지도 검사하고 새 글을 만들지 않습니다. 원격 운영 WordPress는 이 보조 스크립트의 대상이 아닙니다.
+
+```powershell
+node scripts/backfill-wordpress-categories.mjs
+node scripts/backfill-wordpress-categories.mjs --apply
+```
+
 작업은 DB에 저장되고 서버가 1초마다 대기 작업을 처리합니다. 동일 기사에 대한 요청은 기존 작업을 반환하며, 실행권과 유효기간을 DB에서 관리해 여러 서버가 같은 작업을 처리하지 않게 합니다.
 
 - `FAILED` / 기사 `UPLOAD_FAILED`: 명확한 실패. 같은 게시 요청으로 기존 초안·업로드한 이미지를 재사용합니다.

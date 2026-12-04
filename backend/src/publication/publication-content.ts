@@ -1,8 +1,10 @@
 import { ConflictException } from '@nestjs/common';
 import { isContentBlocks } from '../articles/validation/content-blocks.validator.js';
 import type { PublicationSnapshot, MediaMap } from './publication.types.js';
+import { knownCategory } from '../articles/article-category.js';
 
 interface SourceArticle {
+  category?: string;
   id: string;
   sourceUrl: string;
   publishedAt: Date | null;
@@ -70,6 +72,7 @@ export function publicationSnapshot(
   if (!isContentBlocks(article.contentBlocks))
     invalid('기사 본문 구조가 올바르지 않습니다.');
   const snapshot: PublicationSnapshot = {
+    ...(knownCategory(article.category) ? { category: article.category } : {}),
     title: '',
     sourceUrl: articleWebUrl(article.sourceUrl),
     sourceRegisteredAt: article.publishedAt?.toISOString() ?? null,
@@ -127,6 +130,23 @@ export function publicationSnapshot(
     });
   }
   return snapshot;
+}
+
+export function publicationCategory(snapshot: PublicationSnapshot): number {
+  if (!knownCategory(snapshot.category))
+    throw new ConflictException({
+      code: 'ARTICLE_CATEGORY_MISSING',
+      message: '원문 기사 분류를 확인한 뒤 게시해 주세요.',
+    });
+  if (
+    !Number.isSafeInteger(snapshot.wordpressCategoryId) ||
+    snapshot.wordpressCategoryId! <= 0
+  )
+    throw new ConflictException({
+      code: 'WORDPRESS_CATEGORY_MISSING',
+      message: '게시 대상 카테고리 연결을 확인해 주세요.',
+    });
+  return snapshot.wordpressCategoryId!;
 }
 
 export function escapeHtml(value: string): string {
