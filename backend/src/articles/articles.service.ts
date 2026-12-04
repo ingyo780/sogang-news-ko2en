@@ -31,7 +31,6 @@ const articleSelect = {
   reviewedVersion: true,
   reviewedAt: true,
   translationInstructions: true,
-  reviewChecks: true,
   reviewIssues: true,
   images: {
     orderBy: { position: 'asc' },
@@ -78,11 +77,6 @@ function toArticle(
     reviewedVersion: record.reviewedVersion,
     reviewedAt: record.reviewedAt?.toISOString() ?? null,
     translationInstructions: record.translationInstructions,
-    reviewChecks: Array.isArray(record.reviewChecks)
-      ? record.reviewChecks.filter(
-          (item): item is string => typeof item === 'string',
-        )
-      : [],
     reviewIssues: toReviewIssues(record.reviewIssues),
   };
 }

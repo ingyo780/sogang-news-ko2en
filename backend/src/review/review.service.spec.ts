@@ -21,7 +21,6 @@ function setup() {
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
     reviewIssues: [],
     contentBlocks: [
       { id: 'title', type: 'title', textKo: '제목', textEn: 'Title' },
@@ -57,35 +56,16 @@ function setup() {
 }
 
 describe('article review', () => {
-  it('saves edits and partial checklist as an unapproved draft', async () => {
+  it('saves edits as an unapproved draft', async () => {
     const { service, article, prisma, input } = setup();
     input.blocks = [{ id: 'body', textEn: 'Draft body' }];
-    input.reviewChecks = ['text:title'];
     await service.saveDraft(article.id, input);
     expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({
       status: 'IN_REVIEW',
       contentVersion: 2,
       reviewedVersion: null,
       reviewedAt: null,
-      reviewChecks: ['text:title'],
     });
-  });
-  it('removes checks for changed content when a draft omits an explicit checklist', async () => {
-    const { service, article, prisma, input } = setup();
-    article.reviewChecks = ['text:title', 'text:body', 'image:photo'];
-    input.blocks = [{ id: 'body', textEn: 'Draft body' }];
-    await service.saveDraft(article.id, input);
-    expect(
-      prisma.article.updateMany.mock.calls[0][0].data.reviewChecks,
-    ).toEqual(['text:title', 'image:photo']);
-  });
-  it('no longer requires every block to be checked before approval', async () => {
-    const { service, article, prisma, input } = setup();
-    input.reviewChecks = ['text:title'];
-    await service.approve(article.id, input);
-    expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
-      'APPROVED',
-    );
   });
   describe('review issues', () => {
     const first = '22222222-2222-4222-8222-222222222222';
@@ -157,22 +137,6 @@ describe('article review', () => {
       await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
         response: { code: 'REVIEW_ISSUE_INVALID' },
       });
-    });
-  });
-  it('does not save checklist IDs belonging to a different article', async () => {
-    const { service, article, input } = setup();
-    input.reviewChecks = ['text:other'];
-    await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
-      response: { code: 'REVIEW_CHECK_INVALID' },
-    });
-  });
-  it('approves after every text and image is explicitly checked', async () => {
-    const { service, article, prisma, input } = setup();
-    input.reviewChecks = ['text:title', 'text:body', 'image:photo'];
-    await service.approve(article.id, input);
-    expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({
-      status: 'APPROVED',
-      reviewChecks: input.reviewChecks,
     });
   });
   it('approves the displayed version and records approval metadata without changing source content', async () => {
@@ -306,6 +270,8 @@ describe('article review', () => {
     { captions: [{ imageId: 'photo', captionEn: null }] },
     { resolvedIssues: ['not-an-issue-id'] },
     { resolvedIssues: 'all' },
+    // 예전 블록별 체크 목록은 더 이상 받지 않는다
+    { reviewChecks: ['text:title'] },
   ])('validates malformed approval payload %j', async (payload) => {
     const value = plainToInstance(ApproveArticleDto, {
       expectedUpdatedAt: '2026-12-01T00:00:00Z',

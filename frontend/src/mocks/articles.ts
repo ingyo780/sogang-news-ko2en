@@ -46,7 +46,6 @@ export const mockArticles: Article[] = [
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
     reviewIssues: [],
   },
   {
@@ -77,7 +76,6 @@ export const mockArticles: Article[] = [
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
     reviewIssues: [],
   },
   {
@@ -129,7 +127,6 @@ export const mockArticles: Article[] = [
     reviewedVersion: 1,
     reviewedAt: "2026-12-01T00:00:00Z",
     translationInstructions: null,
-    reviewChecks: [],
     reviewIssues: [],
   },
 ];

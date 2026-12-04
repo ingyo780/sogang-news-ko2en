@@ -63,7 +63,6 @@ export interface Article {
   reviewedVersion: number | null;
   reviewedAt: string | null;
   translationInstructions: string | null;
-  reviewChecks: string[];
   reviewIssues: ReviewIssue[];
 }
 
@@ -83,7 +82,7 @@ export interface Publication {
 // 기사 목록: 콘텐츠·이미지 대신 제목만 제공
 export type ArticleSummary = Omit<
   Article,
-  "contentBlocks" | "images" | "reviewChecks" | "reviewIssues"
+  "contentBlocks" | "images" | "reviewIssues"
 > & {
   titleKo: string; // title 블록에서 추출
   titleEn: string | null;

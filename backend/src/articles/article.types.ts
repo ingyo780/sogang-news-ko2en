@@ -42,13 +42,12 @@ export interface ArticleResponse {
   reviewedVersion: number | null;
   reviewedAt: string | null;
   translationInstructions: string | null;
-  reviewChecks: string[];
   reviewIssues: ReviewIssue[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images' | 'reviewChecks' | 'reviewIssues'
+  'contentBlocks' | 'images' | 'reviewIssues'
 > & {
   titleKo: string;
   titleEn: string | null;

@@ -363,13 +363,17 @@ try {
     blocks: [
       { id: 'body', textEn: 'An editor saved this draft before approval.' },
     ],
-    reviewChecks: ['text:body'],
   });
   assert.equal(savedDraft.status, 200);
   assert.equal(savedDraft.body.status, 'IN_REVIEW');
   assert.equal(savedDraft.body.reviewedAt, null);
   assert.equal(savedDraft.body.contentVersion, current.contentVersion + 1);
-  assert.deepEqual((await api(articleId)).body.reviewChecks, ['text:body']);
+  assert.equal(
+    (await api(articleId)).body.contentBlocks.find(
+      (block) => block.id === 'body',
+    ).textEn,
+    'An editor saved this draft before approval.',
+  );
   assert.equal(
     (
       await api(`${articleId}/approve`, 'POST', {
@@ -420,18 +424,19 @@ try {
   assert.equal(resolvedDraft.body.status, 'IN_REVIEW');
   assert.equal(resolvedDraft.body.reviewIssues[0].resolved, true);
   current = resolvedDraft.body;
+  // 예전 블록별 체크 목록(reviewChecks)은 더 이상 받지 않는다
   assert.equal(
     (
       await api(`${articleId}/draft`, 'POST', {
         expectedUpdatedAt: current.updatedAt,
-        reviewChecks: ['text:other'],
+        reviewChecks: ['text:body'],
       })
     ).status,
     400,
   );
   assert.equal((await api(`${articleId}/publish`, 'POST')).status, 409);
   pass(
-    'draft edits and partial checklist persist without approval; stale drafts and approval with unresolved review issues are rejected; resolving them returns to IN_REVIEW',
+    'draft edits persist without approval; stale drafts, the removed reviewChecks field and approval with unresolved review issues are rejected; resolving them returns to IN_REVIEW',
   );
   // A direct approval and an approval with edits both use the public endpoint.
   await connection.query(
@@ -459,10 +464,6 @@ try {
   );
   const edited = await api(`${articleId}/approve`, 'POST', {
     expectedUpdatedAt: current.updatedAt,
-    reviewChecks: current.contentBlocks
-      .filter((block) => block.type !== 'image')
-      .map((block) => `text:${block.id}`)
-      .concat(current.images.map((image) => `image:${image.id}`)),
     blocks: [{ id: 'title', textEn: `${title} ` }],
     captions: [
       {

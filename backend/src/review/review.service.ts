@@ -85,40 +85,6 @@ export class ReviewService {
         code: 'REVIEW_EDIT_INVALID',
         message: '기사 문구의 길이와 형식을 확인해 주세요.',
       });
-    const allChecks = [...textIds]
-      .map((key) => `text:${key}`)
-      .concat([...imageIds].map((key) => `image:${key}`));
-    if (input.reviewChecks?.some((key) => !allChecks.includes(key)))
-      throw new BadRequestException({
-        code: 'REVIEW_CHECK_INVALID',
-        message: '현재 기사에 없는 확인 항목입니다.',
-      });
-    const changedKeys = new Set([
-      ...input.blocks
-        .filter((edit) =>
-          article.contentBlocks.some(
-            (block) =>
-              block.type !== 'image' &&
-              block.id === edit.id &&
-              block.textEn !== edit.textEn.trim(),
-          ),
-        )
-        .map((edit) => `text:${edit.id}`),
-      ...input.captions
-        .filter((edit) =>
-          article.images.some(
-            (image) =>
-              image.id === edit.imageId &&
-              image.captionEn !== (edit.captionEn.trim() || null),
-          ),
-        )
-        .map((edit) => `image:${edit.imageId}`),
-    ]);
-    const reviewChecks =
-      input.reviewChecks ??
-      (approve
-        ? allChecks
-        : article.reviewChecks.filter((key) => !changedKeys.has(key)));
     // 확인 필요 항목: 보낸 ID 목록을 '확인 완료'로 저장한다. 목록을 안 보내면 저장된 상태 유지
     const issueIds = new Set(article.reviewIssues.map((issue) => issue.id));
     if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId)))
@@ -167,7 +133,6 @@ export class ReviewService {
           contentVersion: version,
           reviewedVersion: approve ? version : null,
           reviewedAt: approve ? reviewedAt : null,
-          reviewChecks,
           reviewIssues,
           updatedAt: new Date(
             Math.max(Date.now(), new Date(article.updatedAt).getTime() + 1),

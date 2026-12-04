@@ -166,7 +166,6 @@ export class TranslationService {
             contentVersion: { increment: 1 },
             reviewedVersion: null,
             reviewedAt: null,
-            reviewChecks: [],
             reviewIssues,
             translationInstructions: input.instructions?.trim() || null,
           },

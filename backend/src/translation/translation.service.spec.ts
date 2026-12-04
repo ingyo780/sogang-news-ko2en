@@ -20,7 +20,6 @@ function setup() {
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
     reviewIssues: [],
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
@@ -223,7 +222,6 @@ describe('article translation lifecycle', () => {
       reviewedAt: null,
       translationInstructions: 'Use short sentences.',
       status: 'NEEDS_CONFIRMATION',
-      reviewChecks: [],
     });
   });
   it('rejects stale retranslation requests before changing state or calling the model', async () => {
