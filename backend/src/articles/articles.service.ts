@@ -15,6 +15,10 @@ import type {
   ArticleSummaryResponse,
 } from './article.types.js';
 import { isContentBlocks } from './validation/content-blocks.validator.js';
+import {
+  articleSegments,
+  readArticleReview,
+} from '../review/review-metadata.js';
 
 const articleSelect = {
   id: true,
@@ -30,7 +34,7 @@ const articleSelect = {
   reviewedVersion: true,
   reviewedAt: true,
   translationInstructions: true,
-  reviewChecks: true,
+  reviewIssues: true,
   images: {
     orderBy: { position: 'asc' },
     select: {
@@ -56,6 +60,13 @@ function toArticle(
       message: '저장된 기사 구조를 확인해 주세요.',
     });
   }
+  const review = readArticleReview(
+    record.reviewIssues,
+    articleSegments({
+      contentBlocks: record.contentBlocks,
+      images: record.images,
+    }),
+  );
   return {
     id: record.id,
     sourceUrl: record.sourceUrl,
@@ -76,11 +87,8 @@ function toArticle(
     reviewedVersion: record.reviewedVersion,
     reviewedAt: record.reviewedAt?.toISOString() ?? null,
     translationInstructions: record.translationInstructions,
-    reviewChecks: Array.isArray(record.reviewChecks)
-      ? record.reviewChecks.filter(
-          (item): item is string => typeof item === 'string',
-        )
-      : [],
+    reviewIssues: review.issues,
+    reviewEntities: review.entities,
   };
 }
 

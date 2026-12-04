@@ -363,13 +363,17 @@ try {
     blocks: [
       { id: 'body', textEn: 'An editor saved this draft before approval.' },
     ],
-    reviewChecks: ['text:body'],
   });
   assert.equal(savedDraft.status, 200);
   assert.equal(savedDraft.body.status, 'IN_REVIEW');
   assert.equal(savedDraft.body.reviewedAt, null);
   assert.equal(savedDraft.body.contentVersion, current.contentVersion + 1);
-  assert.deepEqual((await api(articleId)).body.reviewChecks, ['text:body']);
+  assert.equal(
+    (await api(articleId)).body.contentBlocks.find(
+      (block) => block.id === 'body',
+    ).textEn,
+    'An editor saved this draft before approval.',
+  );
   assert.equal(
     (
       await api(`${articleId}/approve`, 'POST', {
@@ -379,27 +383,60 @@ try {
     409,
   );
   current = savedDraft.body;
+  // 확인 필요 항목이 남아 있으면 승인할 수 없고, 확인 완료로 저장하면 검증 대기로 돌아간다
+  const issueId = randomUUID();
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'NEEDS_CONFIRMATION\', "reviewIssues"=$2 WHERE "id"=$1',
+    [
+      articleId,
+      JSON.stringify([
+        {
+          id: issueId,
+          key: 'text:body',
+          reason: '검증용 확인 필요 항목',
+          resolved: false,
+        },
+      ]),
+    ],
+  );
   assert.equal(
     (
       await api(`${articleId}/approve`, 'POST', {
         expectedUpdatedAt: current.updatedAt,
-        reviewChecks: [],
       })
     ).body.code,
-    'REVIEW_INCOMPLETE',
+    'REVIEW_ISSUES_UNRESOLVED',
   );
   assert.equal(
     (
       await api(`${articleId}/draft`, 'POST', {
         expectedUpdatedAt: current.updatedAt,
-        reviewChecks: ['text:other'],
+        resolvedIssues: [randomUUID()],
+      })
+    ).body.code,
+    'REVIEW_ISSUE_INVALID',
+  );
+  const resolvedDraft = await api(`${articleId}/draft`, 'POST', {
+    expectedUpdatedAt: current.updatedAt,
+    resolvedIssues: [issueId],
+  });
+  assert.equal(resolvedDraft.status, 200);
+  assert.equal(resolvedDraft.body.status, 'IN_REVIEW');
+  assert.equal(resolvedDraft.body.reviewIssues[0].resolved, true);
+  current = resolvedDraft.body;
+  // 예전 블록별 체크 목록(reviewChecks)은 더 이상 받지 않는다
+  assert.equal(
+    (
+      await api(`${articleId}/draft`, 'POST', {
+        expectedUpdatedAt: current.updatedAt,
+        reviewChecks: ['text:body'],
       })
     ).status,
     400,
   );
   assert.equal((await api(`${articleId}/publish`, 'POST')).status, 409);
   pass(
-    'draft edits and partial checklist persist without approval; stale drafts and incomplete approval are rejected',
+    'draft edits persist without approval; stale drafts, the removed reviewChecks field and approval with unresolved review issues are rejected; resolving them returns to IN_REVIEW',
   );
   // A direct approval and an approval with edits both use the public endpoint.
   await connection.query(
@@ -427,10 +464,6 @@ try {
   );
   const edited = await api(`${articleId}/approve`, 'POST', {
     expectedUpdatedAt: current.updatedAt,
-    reviewChecks: current.contentBlocks
-      .filter((block) => block.type !== 'image')
-      .map((block) => `text:${block.id}`)
-      .concat(current.images.map((image) => `image:${image.id}`)),
     blocks: [{ id: 'title', textEn: `${title} ` }],
     captions: [
       {

@@ -7,6 +7,7 @@ import type { ArticlesService } from '../articles/articles.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { LlmClient } from './llm.client.js';
 import { TranslationService } from './translation.service.js';
+import { toReviewIssues } from '../articles/validation/review-issues.validator.js';
 
 function setup() {
   const article: ArticleResponse = {
@@ -20,7 +21,7 @@ function setup() {
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
+    reviewIssues: [],
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
     contentBlocks: [
@@ -59,13 +60,22 @@ function setup() {
   const llm = {
     assertConfigured: vi.fn(),
     translate: vi.fn().mockResolvedValue([
-      { id: 'title', textEn: 'News from the Office of Public Affairs' },
+      {
+        id: 'title',
+        textEn: 'News from the Office of Public Affairs',
+        issues: [],
+      },
       {
         id: 'body',
         textEn:
           'The Office of Academic Administration made an announcement.\nSecond line',
+        issues: ['"두 번째 줄" 확인 필요'],
       },
-      { id: 'image:photo', textEn: 'Office of Public Affairs photo' },
+      {
+        id: 'image:photo',
+        textEn: 'Office of Public Affairs photo',
+        issues: ['"사진" 확인 필요'],
+      },
     ]),
   };
   const service = new TranslationService(
@@ -97,7 +107,7 @@ describe('article translation lifecycle', () => {
     );
     expect(prisma.article.updateMany.mock.calls[1][0]).toMatchObject({
       where: { status: 'TRANSLATING' },
-      data: { status: 'IN_REVIEW' },
+      data: { status: 'NEEDS_CONFIRMATION' },
     });
     expect(
       prisma.article.updateMany.mock.calls[1][0].data.contentBlocks[1],
@@ -107,6 +117,95 @@ describe('article translation lifecycle', () => {
         data: { captionEn: 'Office of Public Affairs photo' },
       }),
     );
+  });
+  it('saves AI-flagged issues with the paragraph or caption they belong to', async () => {
+    const { service, article, prisma } = setup();
+    await service.translateArticle(article.id);
+    expect(
+      toReviewIssues(
+        prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+      ),
+    ).toMatchObject([
+      {
+        id: expect.any(String),
+        key: 'image:photo',
+        reason: '"사진" 확인 필요',
+        resolved: false,
+      },
+      {
+        id: expect.any(String),
+        key: 'text:body',
+        reason: '"두 번째 줄" 확인 필요',
+        resolved: false,
+      },
+    ]);
+  });
+  it('anchors a missing official name at its first source occurrence and retains the failing caption location', async () => {
+    const { service, article, prisma, llm } = setup();
+    llm.translate.mockResolvedValueOnce([
+      // 대소문자·띄어쓰기만 다르면 통과
+      {
+        id: 'title',
+        textEn: 'News from the office of  public affairs',
+        issues: [],
+      },
+      {
+        id: 'body',
+        textEn: 'The Office of Academic Administration made an announcement.',
+        issues: [],
+      },
+      // 공식 영문명 대신 다른 말로 옮김
+      {
+        id: 'image:photo',
+        textEn: 'Public relations team photo',
+        issues: ['"사진" 확인 필요'],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(
+      toReviewIssues(
+        prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+      ),
+    ).toMatchObject([
+      {
+        id: expect.any(String),
+        key: 'text:title',
+        keys: ['text:title', 'image:photo'],
+        reason:
+          '직제기구표 공식 영문명이 번역문에 없습니다: "발전홍보팀" → "Office of Public Affairs"',
+        resolved: false,
+      },
+      {
+        id: expect.any(String),
+        key: 'image:photo',
+        reason: '"사진" 확인 필요',
+        resolved: false,
+      },
+    ]);
+  });
+  it('does not flag a shorter unit name found inside a longer one', async () => {
+    const { service, article, prisma, llm } = setup();
+    article.contentBlocks = [
+      {
+        id: 'body',
+        type: 'paragraph',
+        textKo: '미디어커뮤니케이션대학원 행사',
+        textEn: null,
+      },
+    ];
+    article.images = [];
+    llm.translate.mockResolvedValueOnce([
+      {
+        id: 'body',
+        textEn: 'An event of the Graduate School of Media & Communication',
+        issues: [],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(prisma.article.updateMany.mock.calls[1][0].data).toMatchObject({
+      reviewIssues: [],
+      status: 'IN_REVIEW', // 확인 필요가 없으면 바로 검증 대기
+    });
   });
   it('does not call the model when the article is already translating or approved', async () => {
     const { service, article, prisma, llm } = setup();
@@ -128,8 +227,7 @@ describe('article translation lifecycle', () => {
       reviewedVersion: null,
       reviewedAt: null,
       translationInstructions: 'Use short sentences.',
-      status: 'IN_REVIEW',
-      reviewChecks: [],
+      status: 'NEEDS_CONFIRMATION',
     });
   });
   it('rejects stale retranslation requests before changing state or calling the model', async () => {

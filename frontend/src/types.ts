@@ -1,3 +1,12 @@
+import type {
+  ReviewEntity,
+  ReviewIssue,
+} from "../../backend/src/review/entity-operations.ts";
+export type {
+  ReviewEntity,
+  ReviewIssue,
+} from "../../backend/src/review/entity-operations.ts";
+
 // 기사 처리 상태
 export type ArticleStatus =
   | "COLLECTED"
@@ -55,7 +64,8 @@ export interface Article {
   reviewedVersion: number | null;
   reviewedAt: string | null;
   translationInstructions: string | null;
-  reviewChecks: string[];
+  reviewIssues: ReviewIssue[];
+  reviewEntities?: ReviewEntity[];
 }
 
 export interface Publication {
@@ -74,9 +84,13 @@ export interface Publication {
 // 기사 목록: 콘텐츠·이미지 대신 제목만 제공
 export type ArticleSummary = Omit<
   Article,
-  "contentBlocks" | "images" | "reviewChecks"
+  "contentBlocks" | "images" | "reviewIssues" | "reviewEntities"
 > & {
   titleKo: string; // title 블록에서 추출
   titleEn: string | null;
   thumbnailUrl: string | null; // 썸네일, 메인화면을 위함
+};
+
+export type CollectedArticle = ArticleSummary & {
+  collectionOrigin: "extracted" | "database";
 };

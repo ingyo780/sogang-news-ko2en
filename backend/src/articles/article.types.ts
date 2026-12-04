@@ -1,4 +1,6 @@
 import type { ArticleStatus } from '../generated/prisma/client.js';
+import type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
+export type { ReviewEntity, ReviewIssue } from '../review/entity-operations.js';
 
 export type ArticleContentBlock =
   | {
@@ -34,12 +36,13 @@ export interface ArticleResponse {
   reviewedVersion: number | null;
   reviewedAt: string | null;
   translationInstructions: string | null;
-  reviewChecks: string[];
+  reviewIssues: ReviewIssue[];
+  reviewEntities?: ReviewEntity[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images' | 'reviewChecks'
+  'contentBlocks' | 'images' | 'reviewIssues' | 'reviewEntities'
 > & {
   titleKo: string;
   titleEn: string | null;

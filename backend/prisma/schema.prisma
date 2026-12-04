@@ -38,7 +38,7 @@ model Article {
   reviewedVersion         Int?
   reviewedAt              DateTime?      @db.Timestamptz(3)
   translationInstructions String?
-  reviewChecks            Json           @default("[]")
+  reviewIssues            Json           @default("[]")
   images                  ArticleImage[]
   publication             Publication?
 

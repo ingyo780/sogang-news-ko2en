@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useOutletContext, useSearchParams } from "react-router";
+import type { LayoutContext } from "../components/Layout";
 import {
   approveArticle,
   getArticle,
@@ -10,16 +11,20 @@ import {
   translateArticle,
 } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
-import type { Article } from "../types";
+import type { Article, ReviewEntity } from "../types";
 import ArticlePreview from "../components/ArticlePreview";
 import WorkspaceDialog from "../components/WorkspaceDialog";
+import ReviewIssueCard from "../components/ReviewIssueCard";
 import {
   articleTitle,
   createDraft,
   draftArticle,
   isDraftDirty,
+  pendingIssues,
   reviewEdits,
   reviewItems,
+  applyDraftChange,
+  draftReviewErrors,
 } from "../utils/reviewWorkspace";
 import type { ReviewDraft } from "../utils/reviewWorkspace";
 import { statusLabel } from "../utils/articleStatus";
@@ -35,7 +40,9 @@ type Editor = {
   required: boolean;
 };
 const canReview = (article: Article) =>
-  ["IN_REVIEW", "TRANSLATION_FAILED"].includes(article.status);
+  ["IN_REVIEW", "NEEDS_CONFIRMATION", "TRANSLATION_FAILED"].includes(
+    article.status,
+  );
 const canTranslate = (article: Article) =>
   [
     "COLLECTED",
@@ -85,17 +92,29 @@ function TranslationWorkspace({
   const [activeKey, setActiveKey] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [dialog, setDialog] = useState<
-    "preview" | "settings" | "retranslate" | null
+    "preview" | "retranslate" | "names" | "guidelines" | null
   >(null);
+  const [entityEditor, setEntityEditor] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+  const [undo, setUndo] = useState<{
+    articleId: string;
+    draft: ReviewDraft;
+    label: string;
+  } | null>(null);
+  // 보기 설정은 헤더의 아이콘으로 연다 (Layout.tsx)
+  const { viewSettingsOpen, setViewSettingsOpen } =
+    useOutletContext<LayoutContext>();
   const [instructions, setInstructions] = useState("");
   const [fontSize, setFontSize] = useState(16);
   const [lineHeight, setLineHeight] = useState("1.8");
-  const [onlyPending, setOnlyPending] = useState(false);
   const [publishScope, setPublishScope] = useState("current");
   const running = useRef(false);
   const translationRequests = useRef(new Map<string, Promise<Article>>());
-  const koRefs = useRef(new Map<string, HTMLElement>());
-  const enRefs = useRef(new Map<string, HTMLElement>());
+  // 국문·영문 대조 영역(스크롤 상자)과 문단 줄들
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
   const updateArticle = useCallback(
     (value: Article) =>
       setArticles((current) =>
@@ -106,6 +125,7 @@ function TranslationWorkspace({
   const acceptSaved = useCallback(
     (value: Article) => {
       updateArticle(value);
+      setUndo(null);
       setDrafts((current) => {
         const next = { ...current };
         delete next[value.id];
@@ -125,6 +145,7 @@ function TranslationWorkspace({
             ? Promise.resolve(ids)
             : Promise.all([
                 getArticles("IN_REVIEW"),
+                getArticles("NEEDS_CONFIRMATION"),
                 getArticles("TRANSLATION_FAILED"),
                 getArticles("TRANSLATING"),
               ]).then((groups) =>
@@ -190,7 +211,7 @@ function TranslationWorkspace({
         }
         if (active)
           setNotice(
-            "번역이 끝났습니다. 원문과 영문을 대조하고 우측 확인 항목을 검토해 주세요.",
+            "번역이 끝났습니다. 원문과 영문을 대조하고 영문 문단 아래의 확인 필요 항목을 검토해 주세요.",
           );
       } catch (error) {
         if (active) setError(messageOf(error));
@@ -247,9 +268,28 @@ function TranslationWorkspace({
     (item) =>
       canReview(item) && drafts[item.id] && isDraftDirty(item, drafts[item.id]),
   );
+  // 검사 완료 조건: 영문이 빈 곳이 없고, 확인 필요 항목을 모두 확인 완료
+  const issues = article?.reviewIssues ?? [];
+  const pending = article && draft ? pendingIssues(article, draft) : [];
+  const issuesOf = (key: string) => issues.filter((issue) => issue.key === key);
+  const labelFor = (key: string) =>
+    items.find((item) => item.key === key)?.label ?? key;
+  const reviewErrors =
+    article && draft ? draftReviewErrors(article, draft) : [];
+  // "다음 확인 필요" 버튼: 지금 보는 위치 다음의 미확인 문단으로 이동
+  const pendingKeys = items
+    .map((item) => item.key)
+    .filter((key) => pending.some((issue) => issue.key === key));
+  const activeIndex = items.findIndex((item) => item.key === activeKey);
+  const nextPendingKey =
+    pendingKeys.find(
+      (key) => items.findIndex((item) => item.key === key) > activeIndex,
+    ) ?? pendingKeys[0];
   const complete =
     !!items.length &&
-    items.every((item) => !item.missing && draft?.checks.includes(item.key));
+    items.every((item) => !item.missing) &&
+    !pending.length &&
+    !reviewErrors.length;
   const hasEnglish = !!article?.contentBlocks.some(
     (block) => block.type !== "image" && block.textEn,
   );
@@ -271,9 +311,7 @@ function TranslationWorkspace({
         ? [article]
         : [];
   // 버튼이 꺼져 있을 때 왜 꺼졌는지 하단에 알려 준다
-  const remaining = items.filter(
-    (item) => !draft?.checks.includes(item.key),
-  ).length;
+  const remaining = pending.length;
   const missing = items.filter((item) => item.missing).length;
   const footerHint = !article
     ? ""
@@ -283,9 +321,19 @@ function TranslationWorkspace({
         : `${statusLabel[article.status]} 상태라 수정과 검사 완료를 할 수 없습니다.`
       : missing
         ? `영문이 비어 있는 항목이 ${missing}개 있습니다. 수정에서 영문을 채우거나 재번역해 주세요.`
-        : !complete
-          ? `확인 항목 ${remaining}개가 남았습니다. 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 항목을 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
-          : "모든 항목을 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
+        : reviewErrors.length
+          ? reviewErrors[0]
+          : !complete
+            ? `확인 필요 항목 ${remaining}개가 남았습니다. 영문 문단 아래의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
+            : issues.length
+              ? "확인 필요 항목을 모두 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다."
+              : "확인 필요 항목이 없습니다. 원문과 대조한 뒤 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
+  // 알림은 잠깐 떴다가 4초 뒤 사라진다
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -298,30 +346,92 @@ function TranslationWorkspace({
 
   function mutateDraft(change: (draft: ReviewDraft) => ReviewDraft) {
     if (!article || !editable) return;
+    setUndo(null);
     setDrafts((current) => ({
       ...current,
       [article.id]: change(current[article.id] || createDraft(article)),
     }));
   }
+  // 그 문단 줄을 대조 영역 가운데로 스크롤한다 (국문·영문이 한 줄이라 한 번만 움직이면 된다)
   function jump(key: string) {
     setActiveKey(key);
-    for (const refs of [koRefs, enRefs]) {
-      const segment = refs.current.get(key);
-      const pane = segment?.closest<HTMLElement>(".language-scroll");
-      if (!segment || !pane) continue;
-      const top =
-        segment.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top +
-        pane.scrollTop -
-        Math.max(0, (pane.clientHeight - segment.clientHeight) / 2);
-      pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-    }
+    const row = rowRefs.current.get(key);
+    const pane = scrollRef.current;
+    if (!row || !pane) return;
+    // 위에 고정된 KOR/EN 머리글 높이만큼은 가려지므로 빼고 계산한다
+    const header =
+      pane.querySelector<HTMLElement>(".translation-heading-row")
+        ?.offsetHeight ?? 0;
+    const top =
+      row.getBoundingClientRect().top -
+      pane.getBoundingClientRect().top +
+      pane.scrollTop -
+      header -
+      Math.max(0, (pane.clientHeight - header - row.clientHeight) / 2);
+    pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
   function switchArticle(id: string) {
+    setUndo(null);
+    setEntityEditor(null);
     setActiveId(id);
     setActiveKey("");
-    setOnlyPending(false);
     setError("");
+  }
+  // 확인 필요 항목 하나를 확인 완료로 체크하거나 해제한다 (임시저장·검사 완료 때 서버에 저장)
+  function toggleIssue(issueId: string, done: boolean) {
+    mutateDraft((current) => ({
+      ...current,
+      resolved: done
+        ? [...new Set([...current.resolved, issueId])]
+        : current.resolved.filter((id) => id !== issueId),
+    }));
+  }
+  function completeAllIssues() {
+    if (!article || !draft || !pending.length) return;
+    mutateDraft((current) => ({
+      ...current,
+      resolved: issues.map((issue) => issue.id),
+    }));
+    setUndo({ articleId: article.id, draft, label: "전체 확인 완료" });
+    setNotice(
+      `${pending.length}개 항목을 확인 완료했습니다. 임시저장 또는 검사 완료로 저장하세요.`,
+    );
+  }
+  function openEntityEditor(entity: ReviewEntity) {
+    setEntityEditor({
+      id: entity.id,
+      value:
+        entity.canonicalEn ??
+        entity.occurrences.find((occurrence) => occurrence.role === "name")
+          ?.text ??
+        "",
+    });
+    setError("");
+  }
+  function applyEntityEdit() {
+    if (!article || !draft || !entityEditor) return;
+    try {
+      const next = applyDraftChange(article, draft, {
+        entityId: entityEditor.id,
+        textEn: entityEditor.value,
+      });
+      mutateDraft(() => next);
+      setUndo({ articleId: article.id, draft, label: "명칭 일괄 수정" });
+      if (editor)
+        setEditor({
+          ...editor,
+          value:
+            editor.type === "text"
+              ? next.texts[editor.id]
+              : next.captions[editor.id],
+        });
+      setEntityEditor(null);
+      setNotice(
+        "연결된 명칭을 함께 수정했습니다. 수정된 항목을 확인해 주세요.",
+      );
+    } catch (error) {
+      setError(messageOf(error));
+    }
   }
   async function save(approve: boolean) {
     if (!article || !draft || running.current) return;
@@ -337,7 +447,7 @@ function TranslationWorkspace({
       setNotice(
         approve
           ? "검증이 완료되었습니다. 하단에서 이 기사를 게시하거나 다음 기사를 확인하세요."
-          : "수정 내용과 확인 항목을 임시저장했습니다. 다시 열어 이어서 작업할 수 있습니다.",
+          : "수정 내용과 확인 완료 체크를 임시저장했습니다. 다시 열어 이어서 작업할 수 있습니다.",
       );
     } catch (error) {
       setError(messageOf(error));
@@ -368,7 +478,7 @@ function TranslationWorkspace({
       setInstructions("");
       setActiveKey("");
       setNotice(
-        "번역이 완료되었습니다. 새 번역을 기준으로 우측 확인 항목을 다시 검토해 주세요.",
+        "번역이 완료되었습니다. 새 번역의 확인 필요 항목을 다시 검토해 주세요.",
       );
     } catch (error) {
       setError(messageOf(error));
@@ -405,20 +515,6 @@ function TranslationWorkspace({
     running.current = false;
     setBusyLabel("");
   }
-  async function refreshCurrent() {
-    if (!article || running.current || dirty) return;
-    running.current = true;
-    setBusyLabel("결과 불러오는 중");
-    setError("");
-    try {
-      acceptSaved(await getArticle(article.id));
-    } catch (error) {
-      setError(messageOf(error));
-    } finally {
-      running.current = false;
-      setBusyLabel("");
-    }
-  }
   function openEditor(key: string) {
     if (!article || !draft || !editable || busy) return;
     const item = items.find((item) => item.key === key);
@@ -450,36 +546,46 @@ function TranslationWorkspace({
     }
   }
   function applyEdit() {
-    if (!editor) return;
-    mutateDraft((current) => ({
-      ...current,
-      [editor.type === "text" ? "texts" : "captions"]: {
-        ...current[editor.type === "text" ? "texts" : "captions"],
-        [editor.id]: editor.value,
-      },
-      checks: current.checks.filter((key) => key !== editor.key),
-    }));
-    setEditor(null);
+    if (!editor || !article || !draft) return;
+    try {
+      const next = applyDraftChange(article, draft, {
+        key: editor.key,
+        value: editor.value,
+      });
+      mutateDraft(() => next);
+      setUndo({ articleId: article.id, draft, label: "영문 수정" });
+      setEditor(null);
+      setError("");
+    } catch (error) {
+      setError(messageOf(error));
+    }
   }
+
+  const editorPreview = (() => {
+    if (!editor || !article || !draft) return null;
+    try {
+      const next = applyDraftChange(article, draft, {
+        key: editor.key,
+        value: editor.value,
+      });
+      return {
+        error: "",
+        changed: next.entities.filter(
+          (entity) =>
+            entity.canonicalEn !==
+            draft.entities.find((old) => old.id === entity.id)?.canonicalEn,
+        ),
+      };
+    } catch (error) {
+      return { error: messageOf(error), changed: [] };
+    }
+  })();
+  const editingEntity = draft?.entities.find(
+    (entity) => entity.id === entityEditor?.id,
+  );
 
   return (
     <main className="translation-workspace">
-      <div className="workspace-titlebar">
-        <div>
-          <Link to="/">수집 화면으로</Link>
-          <h1>번역·검증</h1>
-        </div>
-        <div className="workspace-tools">
-          <button
-            disabled={!working || busy}
-            onClick={() => setDialog("preview")}
-          >
-            미리보기
-          </button>
-          <button onClick={() => setDialog("settings")}>보기 설정</button>
-          <Link to="/publications">게시 현황</Link>
-        </div>
-      </div>
       <section className="article-switcher" aria-label="기사 선택">
         <label htmlFor="workspace-article">작업할 기사</label>
         <select
@@ -524,7 +630,7 @@ function TranslationWorkspace({
         </p>
       )}
       {notice && (
-        <p className="success-notice" role="status">
+        <p className="toast" role="status">
           {notice}
         </p>
       )}
@@ -563,62 +669,146 @@ function TranslationWorkspace({
               진행할 수 있습니다.
             </p>
           )}
-          <div
+          {/* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)에 놓여 함께 스크롤된다 */}
+          <section
             className="translation-grid"
+            aria-label="국문·영문 대조"
             aria-busy={busyLabel.includes("번역")}
           >
-            {(["ko", "en"] as const).map((language) => (
-              <section
-                key={`${article.id}-${language}`}
-                className={`language-pane ${language}-pane`}
-                aria-label={language === "ko" ? "국문 원문" : "영문 번역"}
-              >
+            <div className="translation-scroll" ref={scrollRef}>
+              <div className="translation-row translation-heading-row">
                 <header className="language-heading">
                   <h2>
-                    {language === "ko" ? "KOR" : "EN"}{" "}
-                    <span>{language === "ko" ? "국문 원문" : "영문 번역"}</span>
+                    KOR <span>국문 원문</span>
                   </h2>
-                  {language === "en" && editable && (
-                    <span className="hint">문구를 누르면 수정</span>
-                  )}
                 </header>
-                <div
-                  className="language-scroll"
-                  style={{ fontSize: `${fontSize}px`, lineHeight }}
-                >
-                  {working.contentBlocks.map((block, blockIndex) => {
-                    const key =
-                      block.type === "image"
-                        ? `image:${block.imageId}`
-                        : `text:${block.id}`;
-                    const item = items.find((item) => item.key === key)!;
-                    const checked = draft.checks.includes(key);
-                    const edited = modifiedKeys.has(key);
-                    const image =
-                      block.type === "image"
-                        ? working.images.find(
-                            (image) => image.id === block.imageId,
+                <header className="language-heading">
+                  <h2>
+                    EN <span>영문 번역</span>
+                  </h2>
+                  <div className="language-heading-tools">
+                    <span className="hint">
+                      확인 {issues.length - pending.length}/{issues.length}
+                    </span>
+                    {nextPendingKey && (
+                      <button
+                        className="issue-jump"
+                        onClick={() => jump(nextPendingKey)}
+                      >
+                        다음 확인 필요 ({pending.length})
+                      </button>
+                    )}
+                    <button
+                      disabled={!editable || busy || !pending.length}
+                      onClick={completeAllIssues}
+                    >
+                      전체 확인 완료
+                    </button>
+                    <button
+                      disabled={!draft.entities.length}
+                      onClick={() => setDialog("names")}
+                    >
+                      명칭 {draft.entities.length}개
+                    </button>
+                    <button
+                      aria-label="확인 필요 지침"
+                      onClick={() => setDialog("guidelines")}
+                    >
+                      지침
+                    </button>
+                  </div>
+                </header>
+              </div>
+              <div
+                className="translation-rows"
+                style={{ fontSize: `${fontSize}px`, lineHeight }}
+              >
+                {working.contentBlocks.map((block, blockIndex) => {
+                  const key =
+                    block.type === "image"
+                      ? `image:${block.imageId}`
+                      : `text:${block.id}`;
+                  const item = items.find((item) => item.key === key)!;
+                  const heading = `${blockIndex + 1}. ${item?.label}`;
+                  const segmentIssues = issuesOf(key);
+                  const linkedIssues = issues.filter(
+                    (issue) => issue.key !== key && issue.keys?.includes(key),
+                  );
+                  const segmentPending = segmentIssues.filter(
+                    (issue) => !draft.resolved.includes(issue.id),
+                  ).length;
+                  const edited = modifiedKeys.has(key);
+                  const image =
+                    block.type === "image"
+                      ? working.images.find(
+                          (image) => image.id === block.imageId,
+                        )
+                      : null;
+                  const link =
+                    block.type !== "image" && block.href ? (
+                      <a
+                        className="segment-link"
+                        href={block.href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        링크: {block.href}
+                      </a>
+                    ) : null;
+                  return (
+                    <div
+                      key={`${key}-${blockIndex}`}
+                      ref={(node) => {
+                        if (node) rowRefs.current.set(key, node);
+                        else rowRefs.current.delete(key);
+                      }}
+                      className={`translation-row ${activeKey === key ? "is-active" : ""} ${segmentPending ? "has-issue" : ""}`}
+                    >
+                      {/* 왼쪽: 국문 원문 */}
+                      <section className="translation-segment">
+                        <div className="segment-heading">
+                          <span>{heading}</span>
+                        </div>
+                        {block.type === "image" ? (
+                          image && (
+                            <>
+                              <img
+                                src={image.url}
+                                alt={image.captionKo || "기사 이미지"}
+                              />
+                              <p className="segment-caption">
+                                {image.captionKo || "캡션 없음"}
+                              </p>
+                            </>
                           )
-                        : null;
-                    return (
+                        ) : (
+                          <p
+                            className={
+                              block.type === "title" ? "segment-title" : ""
+                            }
+                          >
+                            {block.textKo}
+                          </p>
+                        )}
+                        {link}
+                      </section>
+                      {/* 오른쪽: 영문 번역과 이 문단의 확인 필요 항목 */}
                       <section
-                        key={`${key}-${blockIndex}`}
-                        ref={(node) => {
-                          const refs = language === "ko" ? koRefs : enRefs;
-                          if (node) refs.current.set(key, node);
-                          else refs.current.delete(key);
-                        }}
-                        className={`translation-segment ${activeKey === key ? "is-active" : ""} ${language === "en" && edited ? "is-edited" : ""}`}
+                        className={`translation-segment ${edited ? "is-edited" : ""}`}
                       >
                         <div className="segment-heading">
-                          <span>
-                            {blockIndex + 1}. {item?.label}
-                          </span>
-                          {language === "en" && (
+                          <span>{heading}</span>
+                          {segmentIssues.length > 0 && (
                             <span
-                              className={checked ? "check-complete" : "hint"}
+                              className={
+                                segmentPending
+                                  ? "issue-pending"
+                                  : "check-complete"
+                              }
                             >
-                              {checked ? "확인 완료" : "확인 대기"}
+                              {segmentPending
+                                ? `확인 필요 ${segmentPending}`
+                                : "확인 완료"}
                             </span>
                           )}
                         </div>
@@ -627,21 +817,15 @@ function TranslationWorkspace({
                             <>
                               <img
                                 src={image.url}
-                                alt={
-                                  (language === "ko"
-                                    ? image.captionKo
-                                    : image.captionEn) || "기사 이미지"
-                                }
+                                alt={image.captionEn || "기사 이미지"}
                               />
                               <p className="segment-caption">
-                                {language === "ko"
-                                  ? image.captionKo || "캡션 없음"
-                                  : image.captionEn ||
-                                    (image.captionKo
-                                      ? "캡션 번역 전"
-                                      : "캡션 없음")}
+                                {image.captionEn ||
+                                  (image.captionKo
+                                    ? "캡션 번역 전"
+                                    : "캡션 없음")}
                               </p>
-                              {language === "en" && editable && (
+                              {editable && (
                                 <button
                                   className="segment-edit-button"
                                   disabled={busy}
@@ -652,7 +836,7 @@ function TranslationWorkspace({
                               )}
                             </>
                           )
-                        ) : language === "en" && editable ? (
+                        ) : editable ? (
                           <button
                             className={`segment-text-button ${block.type === "title" ? "segment-title" : ""}`}
                             disabled={busy}
@@ -667,107 +851,48 @@ function TranslationWorkspace({
                               block.type === "title" ? "segment-title" : ""
                             }
                           >
-                            {language === "ko"
-                              ? block.textKo
-                              : block.textEn || "번역 전"}
+                            {block.textEn || "번역 전"}
                           </p>
                         )}
-                        {block.type !== "image" && block.href && (
-                          <a
-                            className="segment-link"
-                            href={block.href}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            링크: {block.href}
-                          </a>
+                        {link}
+                        {segmentIssues.length > 0 && (
+                          <ul className="segment-issues" aria-label="확인 필요">
+                            {segmentIssues.map((issue) => (
+                              <ReviewIssueCard
+                                key={issue.id}
+                                issue={issue}
+                                entity={draft.entities.find(
+                                  (entity) => entity.id === issue.entityId,
+                                )}
+                                done={draft.resolved.includes(issue.id)}
+                                disabled={!editable || busy}
+                                labelFor={labelFor}
+                                onToggle={(done) => toggleIssue(issue.id, done)}
+                                onJump={jump}
+                                onEdit={openEntityEditor}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                        {linkedIssues.length > 0 && (
+                          <div className="linked-issues">
+                            {linkedIssues.map((issue) => (
+                              <button
+                                key={issue.id}
+                                onClick={() => jump(issue.key)}
+                              >
+                                {issue.source ?? "연결된 검토 항목"} · 최초
+                                위치: {labelFor(issue.key)}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </section>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-            <aside className="checklist-pane" aria-label="확인 항목">
-              <header className="checklist-heading">
-                <h2>
-                  확인 항목{" "}
-                  <span>
-                    {
-                      items.filter((item) => draft.checks.includes(item.key))
-                        .length
-                    }
-                    /{items.length}
-                  </span>
-                </h2>
-                <p className="hint">
-                  항목을 누르면 양쪽 해당 부분으로 이동합니다.
-                </p>
-                <label className="inline-check">
-                  <input
-                    type="checkbox"
-                    checked={onlyPending}
-                    onChange={(event) => setOnlyPending(event.target.checked)}
-                  />{" "}
-                  미확인 항목만 보기
-                </label>
-              </header>
-              <ol className="review-checklist">
-                {items
-                  .filter(
-                    (item) => !onlyPending || !draft.checks.includes(item.key),
-                  )
-                  .map((item) => (
-                    <li
-                      key={item.key}
-                      className={`${activeKey === item.key ? "is-active" : ""} ${draft.checks.includes(item.key) ? "is-checked" : ""}`}
-                    >
-                      <button
-                        className="checklist-jump"
-                        onClick={() => jump(item.key)}
-                      >
-                        <strong>
-                          {items.indexOf(item) + 1}. {item.label}
-                        </strong>
-                        <span>{item.en || item.ko}</span>
-                      </button>
-                      {item.missing && <p className="error">번역 확인 필요</p>}
-                      <div className="checklist-item-actions">
-                        <label className="inline-check">
-                          <input
-                            type="checkbox"
-                            aria-label={`${item.label} 확인 완료`}
-                            disabled={!editable || busy || item.missing}
-                            checked={draft.checks.includes(item.key)}
-                            onChange={(event) =>
-                              mutateDraft((current) => ({
-                                ...current,
-                                checks: event.target.checked
-                                  ? [...current.checks, item.key]
-                                  : current.checks.filter(
-                                      (key) => key !== item.key,
-                                    ),
-                              }))
-                            }
-                          />{" "}
-                          확인 완료
-                        </label>
-                        {editable && (
-                          <button
-                            disabled={busy}
-                            onClick={() => openEditor(item.key)}
-                          >
-                            수정
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-              </ol>
-              {onlyPending && complete && (
-                <p className="empty-state">모든 항목을 확인했습니다.</p>
-              )}
-            </aside>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             {busyLabel.includes("번역") && (
               <div className="translation-overlay" role="status">
                 <span className="loading-spinner" />
@@ -775,23 +900,39 @@ function TranslationWorkspace({
                 <p>제목·본문·이미지 캡션을 번역하고 있습니다.</p>
               </div>
             )}
-          </div>
+          </section>
           <footer className="workspace-footer">
-            <div className="footer-review">
-              <span className="hint">
-                {draft.checks.length}/{items.length} 확인
-              </span>
-              <button
-                disabled={!editable || !dirty || busy}
-                title={editable && !dirty ? "바뀐 내용이 없습니다." : undefined}
-                onClick={() => save(false)}
-              >
-                임시저장
+            <div className="footer-left">
+              <button disabled={busy} onClick={() => setDialog("preview")}>
+                미리보기
               </button>
+              {undo?.articleId === article.id && (
+                <button
+                  disabled={busy || !editable}
+                  onClick={() => {
+                    mutateDraft(() => undo.draft);
+                    setNotice(`${undo.label}를 되돌렸습니다.`);
+                  }}
+                >
+                  되돌리기
+                </button>
+              )}
+              <button
+                disabled={!canTranslate(article) || busy || !config?.configured}
+                onClick={() => {
+                  setInstructions("");
+                  setDialog("retranslate");
+                }}
+              >
+                {hasEnglish ? "재번역" : "번역 시작"}
+              </button>
+            </div>
+            <div className="footer-right">
               {dirty && (
                 <button
                   disabled={busy}
                   onClick={() => {
+                    setUndo(null);
                     setDrafts((current) => {
                       const next = { ...current };
                       delete next[article.id];
@@ -804,32 +945,28 @@ function TranslationWorkspace({
                 </button>
               )}
               <button
+                disabled={!editable || !dirty || busy}
+                title={editable && !dirty ? "바뀐 내용이 없습니다." : undefined}
+                onClick={() => save(false)}
+              >
+                임시저장
+              </button>
+              <button
                 className="primary-button"
                 disabled={!editable || !complete || busy}
                 title={
                   editable && !complete
-                    ? `확인 항목 ${remaining}개가 남았습니다.`
+                    ? missing
+                      ? `영문이 비어 있는 항목이 ${missing}개 있습니다.`
+                      : (reviewErrors[0] ??
+                        `확인 필요 항목 ${remaining}개가 남았습니다.`)
                     : undefined
                 }
                 onClick={() => save(true)}
               >
                 검사 완료
               </button>
-              <button
-                disabled={!canTranslate(article) || busy || !config?.configured}
-                onClick={() => {
-                  setInstructions("");
-                  setDialog("retranslate");
-                }}
-              >
-                {article.contentBlocks.some(
-                  (block) => block.type !== "image" && block.textEn,
-                )
-                  ? "재번역"
-                  : "번역 시작"}
-              </button>
-            </div>
-            <div className="footer-publish">
+              <span className="footer-divider" aria-hidden="true" />
               <label htmlFor="publish-scope">게시 범위</label>
               <select
                 id="publish-scope"
@@ -856,15 +993,20 @@ function TranslationWorkspace({
               </button>
             </div>
             <div className="footer-help">
-              <span role="status">{footerHint}</span>
-              <button disabled={busy || dirty} onClick={refreshCurrent}>
-                결과 새로고침
-              </button>
+              <details className="footer-guidance">
+                <summary>
+                  작업 안내
+                  {reviewErrors.length
+                    ? ` · 수정 필요 ${reviewErrors.length}건`
+                    : ""}
+                </summary>
+                <p role="status">{footerHint}</p>
+              </details>
             </div>
           </footer>
         </>
       )}
-      {editor && (
+      {editor && !entityEditor && (
         <WorkspaceDialog title={editor.label} onClose={() => setEditor(null)}>
           <h3>국문 원문</h3>
           <p className="editor-source">{editor.ko}</p>
@@ -881,20 +1023,199 @@ function TranslationWorkspace({
               )
             }
           />
+          {issuesOf(editor.key).length > 0 && (
+            <ul className="segment-issues" aria-label="이 문단의 확인 필요">
+              {issuesOf(editor.key).map((issue) => (
+                <li key={issue.id}>{issue.reason}</li>
+              ))}
+            </ul>
+          )}
           <p className="hint">
-            수정 적용 후 해당 항목을 다시 확인해 주세요. 임시저장 또는 검사 완료
-            시 서버에 저장됩니다.
+            수정 내용은 임시저장 또는 검사 완료 시 서버에 저장됩니다. 확인 필요
+            항목은 문단 아래에서 확인 완료를 체크해 주세요.
           </p>
+          {draft?.entities
+            .filter((entity) =>
+              entity.occurrences.some(
+                (occurrence) => occurrence.key === editor.key,
+              ),
+            )
+            .map((entity) => (
+              <button
+                className="editor-entity"
+                key={entity.id}
+                onClick={() => openEntityEditor(entity)}
+              >
+                {entity.source} · 명칭 수정 (
+                {
+                  entity.occurrences.filter(
+                    (occurrence) => occurrence.role === "name",
+                  ).length
+                }
+                곳)
+              </button>
+            ))}
+          {editorPreview?.changed.map((entity) => (
+            <p className="hint" key={entity.id}>
+              {entity.source} → {entity.canonicalEn}: 연결된 명칭{" "}
+              {
+                entity.occurrences.filter(
+                  (occurrence) => occurrence.role === "name",
+                ).length
+              }
+              곳에 함께 적용됩니다.
+            </p>
+          ))}
+          {editorPreview?.error && (
+            <p className="error" role="alert">
+              {editorPreview.error}
+            </p>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
           <div className="dialog-actions">
             <button onClick={() => setEditor(null)}>취소</button>
             <button
               className="primary-button"
-              disabled={editor.required && !editor.value.trim()}
+              disabled={
+                (editor.required && !editor.value.trim()) ||
+                !!editorPreview?.error
+              }
               onClick={applyEdit}
             >
               수정 적용
             </button>
           </div>
+        </WorkspaceDialog>
+      )}
+      {entityEditor && editingEntity && (
+        <WorkspaceDialog
+          title={`${editingEntity.source} 명칭 수정`}
+          onClose={() => setEntityEditor(null)}
+        >
+          <label htmlFor="entity-editor">기사 전체에 적용할 영문 표기</label>
+          <input
+            id="entity-editor"
+            autoFocus
+            maxLength={1000}
+            value={entityEditor.value}
+            onChange={(event) =>
+              setEntityEditor({ ...entityEditor, value: event.target.value })
+            }
+          />
+          <p className="hint">
+            동일 대상으로 연결된 명칭{" "}
+            {
+              editingEntity.occurrences.filter(
+                (occurrence) => occurrence.role === "name",
+              ).length
+            }
+            곳에 적용합니다. 약칭과 주변 직함·소유격은 유지합니다.
+          </p>
+          <ul className="entity-location-list">
+            {[
+              ...new Set(
+                editingEntity.occurrences.map((occurrence) => occurrence.key),
+              ),
+            ].map((key) => (
+              <li key={key}>
+                {labelFor(key)}:{" "}
+                {[
+                  ...new Set(
+                    editingEntity.occurrences
+                      .filter((occurrence) => occurrence.key === key)
+                      .map((occurrence) => occurrence.text),
+                  ),
+                ].join(" / ")}
+              </li>
+            ))}
+          </ul>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button onClick={() => setEntityEditor(null)}>취소</button>
+            <button
+              className="primary-button"
+              disabled={!entityEditor.value.trim() || busy}
+              onClick={applyEntityEdit}
+            >
+              전체 위치에 적용
+            </button>
+          </div>
+        </WorkspaceDialog>
+      )}
+      {dialog === "names" && !entityEditor && draft && (
+        <WorkspaceDialog title="기사의 명칭" onClose={() => setDialog(null)}>
+          <p className="hint">
+            명칭을 수정하면 같은 대상으로 연결된 제목·본문·캡션의 표기가 함께
+            바뀝니다.
+          </p>
+          <ul className="entity-list">
+            {draft.entities.map((entity) => (
+              <li key={entity.id}>
+                <strong>{entity.source}</strong>
+                <p>
+                  {[
+                    ...new Set(
+                      entity.occurrences.map((occurrence) => occurrence.text),
+                    ),
+                  ].join(" / ") || entity.canonicalEn}
+                </p>
+                <span className="hint">
+                  {entity.occurrences.length}곳 ·{" "}
+                  {entity.confirmed ? "확정 표기 있음" : "표기 확인 필요"}
+                </span>{" "}
+                <button
+                  disabled={!editable || busy}
+                  onClick={() => openEntityEditor(entity)}
+                >
+                  명칭 수정
+                </button>
+              </li>
+            ))}
+          </ul>
+        </WorkspaceDialog>
+      )}
+      {dialog === "guidelines" && (
+        <WorkspaceDialog title="확인 필요 지침" onClose={() => setDialog(null)}>
+          <ul className="review-guidelines">
+            <li>
+              같은 기관·인물·명칭은 기사 전체에서 한 번만 표시하고 등장 위치를
+              연결합니다. 동명이인은 구분합니다.
+            </li>
+            <li>
+              공식 영문명을 용어집이나 원문에서 확인할 수 없을 때 명칭 표기를
+              검토합니다.
+            </li>
+            <li>
+              같은 대상의 영문 표기가 다르면 하나의 항목에서 통일합니다. 의도된
+              약칭은 보존합니다.
+            </li>
+            <li>
+              숫자·날짜·단위의 대응, 핵심 정보의 누락·추가, 주체·부정·수상
+              등급의 변화와 원문 모호성을 구체적인 근거와 함께 검토합니다.
+            </li>
+            <li>
+              일반 단어, 단순 문체 선호, 근거가 있는 표기는 확인 필요에서
+              제외합니다.
+            </li>
+            <li>
+              관련 문구를 수정하면 해당 확인 상태가 해제됩니다. 재번역에서는
+              확정한 명칭을 재사용하고 표기 충돌이 생기면 같은 항목을 다시
+              검토합니다.
+            </li>
+            <li>
+              전체 확인 완료는 현재 기사의 확인 항목을 체크합니다. 검사 완료와
+              게시는 각 버튼으로 진행합니다. 빈 번역과 명칭 불일치는 수정해야
+              검사 완료할 수 있습니다.
+            </li>
+          </ul>
         </WorkspaceDialog>
       )}
       {dialog === "preview" && working && (
@@ -911,8 +1232,11 @@ function TranslationWorkspace({
           <ArticlePreview article={working} />
         </WorkspaceDialog>
       )}
-      {dialog === "settings" && (
-        <WorkspaceDialog title="보기 설정" onClose={() => setDialog(null)}>
+      {viewSettingsOpen && (
+        <WorkspaceDialog
+          title="보기 설정"
+          onClose={() => setViewSettingsOpen(false)}
+        >
           <label htmlFor="workspace-font">글자 크기 ({fontSize}px)</label>
           <input
             id="workspace-font"
@@ -932,7 +1256,9 @@ function TranslationWorkspace({
             <option value="1.8">보통</option>
             <option value="2.1">넓게</option>
           </select>
-          <p className="hint">원문과 영문 영역은 각각 스크롤할 수 있습니다.</p>
+          <p className="hint">
+            원문과 영문은 문단마다 한 줄에 나란히 놓여 함께 스크롤됩니다.
+          </p>
         </WorkspaceDialog>
       )}
       {dialog === "retranslate" && article && (
@@ -954,7 +1280,8 @@ function TranslationWorkspace({
           />
           <p className="hint">
             수정 내용이 있으면 먼저 임시저장합니다. 새 번역이 성공하면 기존
-            번역을 교체하고 확인 항목을 초기화합니다.
+            번역을 교체합니다. 확정한 명칭을 재사용하고, 같은 명칭의 확인 항목은
+            유지하며 변경된 부분을 다시 검토합니다.
           </p>
           {error && (
             <p role="alert" className="error">

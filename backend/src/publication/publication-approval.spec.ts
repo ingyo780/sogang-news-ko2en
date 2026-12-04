@@ -14,6 +14,7 @@ function setup() {
     contentVersion: 2,
     reviewedVersion: 2 as number | null,
     reviewedAt: new Date() as Date | null,
+    reviewIssues: [] as unknown[],
     contentBlocks: [
       { id: 'title', type: 'title', textKo: '제목', textEn: 'Approved title' },
     ],
@@ -55,5 +56,20 @@ describe('publication approval boundary', () => {
     await expect(service.start(article.id)).rejects.toMatchObject({
       response: { code: 'ARTICLE_REVIEW_REQUIRED' },
     });
+  });
+  it('rejects an approved article that still has an unresolved review issue', async () => {
+    const { service, article, prisma } = setup();
+    article.reviewIssues = [
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        key: 'text:title',
+        reason: '확인 필요',
+        resolved: false,
+      },
+    ];
+    await expect(service.start(article.id)).rejects.toMatchObject({
+      response: { code: 'REVIEW_ISSUES_UNRESOLVED' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

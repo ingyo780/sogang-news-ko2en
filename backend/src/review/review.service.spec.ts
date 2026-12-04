@@ -6,6 +6,11 @@ import { ReviewService } from './review.service.js';
 import { ApproveArticleDto } from './dto/approve-article.dto.js';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { nameSpans } from './entity-operations.js';
+import {
+  toReviewEntities,
+  toReviewIssues,
+} from '../articles/validation/review-issues.validator.js';
 
 function setup() {
   const article: ArticleResponse = {
@@ -21,7 +26,7 @@ function setup() {
     reviewedVersion: null,
     reviewedAt: null,
     translationInstructions: null,
-    reviewChecks: [],
+    reviewIssues: [],
     contentBlocks: [
       { id: 'title', type: 'title', textKo: '제목', textEn: 'Title' },
       { type: 'image', imageId: 'photo' },
@@ -56,50 +61,200 @@ function setup() {
 }
 
 describe('article review', () => {
-  it('saves edits and partial checklist as an unapproved draft', async () => {
+  function withEntity() {
+    const context = setup();
+    const { article } = context;
+    if (article.contentBlocks[0].type !== 'image')
+      article.contentBlocks[0].textEn = 'Hong wins';
+    if (article.contentBlocks[2].type !== 'image')
+      article.contentBlocks[2].textEn = 'Hong met Hong.';
+    article.images[0].captionEn = 'Hong at work.';
+    const id = '22222222-2222-4222-8222-222222222222';
+    article.reviewEntities = [
+      {
+        id,
+        identity: 'hong',
+        source: '홍길동',
+        kind: 'person',
+        canonicalEn: null,
+        confirmed: false,
+        occurrences: [
+          { key: 'text:title', text: 'Hong', role: 'name', start: 0, end: 4 },
+          ...nameSpans('Hong met Hong.', 'Hong').map((span) => ({
+            ...span,
+            key: 'text:body',
+            text: 'Hong',
+            role: 'name' as const,
+          })),
+          { key: 'image:photo', text: 'Hong', role: 'name', start: 0, end: 4 },
+        ],
+      },
+    ];
+    article.reviewIssues = [
+      {
+        id,
+        key: 'text:title',
+        keys: ['text:title', 'text:body', 'image:photo'],
+        entityId: id,
+        reason: '명칭 확인',
+        resolved: false,
+      },
+    ];
+    return { ...context, entityId: id };
+  }
+  it('authoritatively propagates a name-only request to every block and caption in one transaction', async () => {
+    const { service, article, prisma, input, entityId } = withEntity();
+    input.entityEdits = [{ id: entityId, textEn: 'Gildong Hong' }];
+    await service.saveDraft(article.id, input);
+    const saved = prisma.article.updateMany.mock.calls[0][0].data;
+    expect(saved.contentBlocks[0].textEn).toBe('Gildong Hong wins');
+    expect(saved.contentBlocks[2].textEn).toBe(
+      'Gildong Hong met Gildong Hong.',
+    );
+    expect(prisma.articleImage.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { captionEn: 'Gildong Hong at work.' } }),
+    );
+    expect(toReviewEntities(saved.reviewIssues)[0].canonicalEn).toBe(
+      'Gildong Hong',
+    );
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+  it('accepts the full edited text payload together with its canonical name update', async () => {
+    const { service, article, prisma, input, entityId } = withEntity();
+    input.entityEdits = [{ id: entityId, textEn: 'Gildong Hong' }];
+    input.blocks = [
+      { id: 'title', textEn: 'Gildong Hong wins' },
+      { id: 'body', textEn: 'Gildong Hong met Gildong Hong.' },
+    ];
+    input.captions = [{ imageId: 'photo', captionEn: 'Gildong Hong at work.' }];
+    input.resolvedIssues = [entityId];
+    await service.approve(article.id, input);
+    expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+      'APPROVED',
+    );
+  });
+  it('propagates a direct paragraph name edit even without entityEdits', async () => {
+    const { service, article, prisma, input } = withEntity();
+    input.blocks = [{ id: 'title', textEn: 'Gildong Hong wins' }];
+    await service.saveDraft(article.id, input);
+    expect(
+      prisma.article.updateMany.mock.calls[0][0].data.contentBlocks[2].textEn,
+    ).toBe('Gildong Hong met Gildong Hong.');
+    expect(prisma.articleImage.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { captionEn: 'Gildong Hong at work.' } }),
+    );
+  });
+  it('does not approve a confirmed spelling mismatch even when all issues are checked', async () => {
+    const { service, article, prisma, input, entityId } = withEntity();
+    article.reviewEntities![0].canonicalEn = 'Gildong Hong';
+    input.resolvedIssues = [entityId];
+    await expect(service.approve(article.id, input)).rejects.toMatchObject({
+      response: { code: 'REVIEW_ENTITY_INCONSISTENT' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+  it('reopens affected stored checks when edited text is sent without a new confirmation list', async () => {
+    const { service, article, prisma, input } = withEntity();
+    article.reviewIssues[0].resolved = true;
+    input.blocks = [{ id: 'title', textEn: 'News: Hong wins' }];
+    await service.saveDraft(article.id, input);
+    expect(
+      toReviewIssues(
+        prisma.article.updateMany.mock.calls[0][0].data.reviewIssues,
+      )[0].resolved,
+    ).toBe(false);
+  });
+  it('rejects entity edits belonging to another article', async () => {
+    const { service, article, prisma, input } = withEntity();
+    input.entityEdits = [
+      { id: '33333333-3333-4333-8333-333333333333', textEn: 'Other' },
+    ];
+    await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
+      response: { code: 'REVIEW_ENTITY_INVALID' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+  it('saves edits as an unapproved draft', async () => {
     const { service, article, prisma, input } = setup();
     input.blocks = [{ id: 'body', textEn: 'Draft body' }];
-    input.reviewChecks = ['text:title'];
     await service.saveDraft(article.id, input);
     expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({
       status: 'IN_REVIEW',
       contentVersion: 2,
       reviewedVersion: null,
       reviewedAt: null,
-      reviewChecks: ['text:title'],
     });
   });
-  it('removes checks for changed content when a draft omits an explicit checklist', async () => {
-    const { service, article, prisma, input } = setup();
-    article.reviewChecks = ['text:title', 'text:body', 'image:photo'];
-    input.blocks = [{ id: 'body', textEn: 'Draft body' }];
-    await service.saveDraft(article.id, input);
-    expect(
-      prisma.article.updateMany.mock.calls[0][0].data.reviewChecks,
-    ).toEqual(['text:title', 'image:photo']);
-  });
-  it('does not approve an explicitly incomplete checklist', async () => {
-    const { service, article, prisma, input } = setup();
-    input.reviewChecks = ['text:title'];
-    await expect(service.approve(article.id, input)).rejects.toMatchObject({
-      response: { code: 'REVIEW_INCOMPLETE' },
+  describe('review issues', () => {
+    const first = '22222222-2222-4222-8222-222222222222';
+    const second = '33333333-3333-4333-8333-333333333333';
+    function withIssues() {
+      const context = setup();
+      context.article.status = 'NEEDS_CONFIRMATION';
+      context.article.reviewIssues = [
+        { id: first, key: 'text:title', reason: '이름 확인', resolved: false },
+        {
+          id: second,
+          key: 'image:photo',
+          reason: '직위 확인',
+          resolved: false,
+        },
+      ];
+      return context;
+    }
+    it('saves resolved issues and stays NEEDS_CONFIRMATION while some remain', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first];
+      await service.saveDraft(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0]).toMatchObject({
+        where: { status: 'NEEDS_CONFIRMATION' },
+        data: {
+          status: 'NEEDS_CONFIRMATION',
+          reviewIssues: [
+            { id: first, resolved: true },
+            { id: second, resolved: false },
+          ],
+        },
+      });
     });
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
-  it('does not save checklist IDs belonging to a different article', async () => {
-    const { service, article, input } = setup();
-    input.reviewChecks = ['text:other'];
-    await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
-      response: { code: 'REVIEW_CHECK_INVALID' },
+    it('returns to IN_REVIEW when every issue is resolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first, second];
+      await service.saveDraft(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+        'IN_REVIEW',
+      );
     });
-  });
-  it('approves after every text and image is explicitly checked', async () => {
-    const { service, article, prisma, input } = setup();
-    input.reviewChecks = ['text:title', 'text:body', 'image:photo'];
-    await service.approve(article.id, input);
-    expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({
-      status: 'APPROVED',
-      reviewChecks: input.reviewChecks,
+    it('keeps the stored state when resolvedIssues is omitted', async () => {
+      const { service, article, prisma, input } = withIssues();
+      article.reviewIssues[0].resolved = true;
+      await service.saveDraft(article.id, input);
+      expect(
+        prisma.article.updateMany.mock.calls[0][0].data.reviewIssues,
+      ).toMatchObject([{ resolved: true }, { resolved: false }]);
+    });
+    it('does not approve while an issue is unresolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first];
+      await expect(service.approve(article.id, input)).rejects.toMatchObject({
+        response: { code: 'REVIEW_ISSUES_UNRESOLVED' },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+    it('approves once every issue is resolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first, second];
+      await service.approve(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+        'APPROVED',
+      );
+    });
+    it('rejects issue IDs that belong to a different article', async () => {
+      const { service, article, input } = withIssues();
+      input.resolvedIssues = ['44444444-4444-4444-8444-444444444444'];
+      await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
+        response: { code: 'REVIEW_ISSUE_INVALID' },
+      });
     });
   });
   it('approves the displayed version and records approval metadata without changing source content', async () => {
@@ -231,6 +386,17 @@ describe('article review', () => {
       ],
     },
     { captions: [{ imageId: 'photo', captionEn: null }] },
+    { resolvedIssues: ['not-an-issue-id'] },
+    { resolvedIssues: 'all' },
+    { entityEdits: null },
+    { entityEdits: [{ id: 'not-an-id', textEn: 'Name' }] },
+    {
+      entityEdits: [
+        { id: '22222222-2222-4222-8222-222222222222', textEn: ' ' },
+      ],
+    },
+    // 예전 블록별 체크 목록은 더 이상 받지 않는다
+    { reviewChecks: ['text:title'] },
   ])('validates malformed approval payload %j', async (payload) => {
     const value = plainToInstance(ApproveArticleDto, {
       expectedUpdatedAt: '2026-12-01T00:00:00Z',

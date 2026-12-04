@@ -32,11 +32,68 @@ function respond(value: unknown) {
 beforeEach(() => request.mockReset());
 
 describe('translation response validation', () => {
+  it('validates entity identities and exact occurrence locations alongside structured review reasons', async () => {
+    const input = [{ id: 'body', textKo: '홍길동은 12일 방문했다.' }];
+    const entity = {
+      entityKey: 'hong',
+      kind: 'person',
+      source: '홍길동',
+      translation: 'Hong',
+      occurrence: 0,
+      role: 'name',
+      reason: '공식 표기 확인',
+    };
+    const issue = {
+      category: 'number',
+      source: '12일',
+      translation: '13th',
+      reason: '날짜가 원문과 다릅니다.',
+    };
+    respond({
+      items: [
+        {
+          id: 'body',
+          textEn: 'Hong visited on the 13th.',
+          entities: [entity],
+          issues: [issue],
+        },
+      ],
+    });
+    expect(await client().translate(input)).toMatchObject([
+      { entities: [entity], issues: [issue] },
+    ]);
+    respond({
+      items: [
+        {
+          id: 'body',
+          textEn: 'Hong visited on the 13th.',
+          entities: [{ ...entity, occurrence: 1 }],
+          issues: [],
+        },
+      ],
+    });
+    await expect(client().translate(input)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INVALID_RESPONSE' },
+    });
+    respond({
+      items: [
+        {
+          id: 'body',
+          textEn: 'Hong visited.',
+          entities: [entity, entity],
+          issues: [],
+        },
+      ],
+    });
+    await expect(client().translate(input)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_INVALID_RESPONSE' },
+    });
+  });
   it('includes editor guidance while keeping the structured output contract', async () => {
     respond({
       items: [
-        { id: 'title', textEn: 'Title' },
-        { id: 'body', textEn: 'Body' },
+        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        { id: 'body', textEn: 'Body', issues: [], entities: [] },
       ],
     });
     await client().translate(items, [], 'Use short sentences.');
@@ -61,8 +118,8 @@ describe('translation response validation', () => {
   it('matches IDs rather than output order and preserves line breaks', async () => {
     respond({
       items: [
-        { id: 'body', textEn: 'First\nSecond' },
-        { id: 'title', textEn: ' Title ' },
+        { id: 'body', textEn: 'First\nSecond', issues: [], entities: [] },
+        { id: 'title', textEn: ' Title ', issues: [], entities: [] },
       ],
     });
     expect(
@@ -70,19 +127,59 @@ describe('translation response validation', () => {
         { ko: '발전홍보팀', en: 'Office of Public Affairs' },
       ]),
     ).toEqual([
-      { id: 'title', textEn: 'Title' },
-      { id: 'body', textEn: 'First\nSecond' },
+      { id: 'title', textEn: 'Title', issues: [], entities: [] },
+      { id: 'body', textEn: 'First\nSecond', issues: [], entities: [] },
     ]);
     expect(JSON.parse(request.mock.calls[0][0].input).glossary).toEqual([
       { ko: '발전홍보팀', en: 'Office of Public Affairs' },
     ]);
+  });
+  it('returns trimmed issue reasons for each item and drops empty ones', async () => {
+    respond({
+      items: [
+        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        {
+          id: 'body',
+          textEn: 'Body',
+          issues: [' "홍길동"을 "Hong Gil-dong"으로 옮겼습니다. ', ' '],
+          entities: [],
+        },
+      ],
+    });
+    expect(await client().translate(items)).toEqual([
+      { id: 'title', textEn: 'Title', issues: [], entities: [] },
+      {
+        id: 'body',
+        textEn: 'Body',
+        issues: ['"홍길동"을 "Hong Gil-dong"으로 옮겼습니다.'],
+        entities: [],
+      },
+    ]);
+    expect(request.mock.calls[0][0].instructions).toContain('In issues');
+    expect(
+      request.mock.calls[0][0].text.format.schema.properties.items.items
+        .required,
+    ).toContain('issues');
   });
   it.each([
     null,
     {},
     { items: null },
     { items: 'wrong' },
+    { items: [{ id: 'title', textEn: 'Title', issues: [] }] },
     { items: [{ id: 'title', textEn: 123 }] },
+    {
+      items: [
+        { id: 'title', textEn: 'A' },
+        { id: 'body', textEn: 'B' },
+      ],
+    },
+    {
+      items: [
+        { id: 'title', textEn: 'A', issues: [1] },
+        { id: 'body', textEn: 'B', issues: [], entities: [] },
+      ],
+    },
     {
       items: [
         { id: 'title', textEn: 'A' },
@@ -103,14 +200,16 @@ describe('translation response validation', () => {
     });
   });
   it('rejects missing or empty translations', async () => {
-    respond({ items: [{ id: 'title', textEn: 'Title' }] });
+    respond({
+      items: [{ id: 'title', textEn: 'Title', issues: [], entities: [] }],
+    });
     await expect(client().translate(items)).rejects.toMatchObject({
       response: { code: 'TRANSLATION_INCOMPLETE' },
     });
     respond({
       items: [
-        { id: 'title', textEn: 'Title' },
-        { id: 'body', textEn: ' ' },
+        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        { id: 'body', textEn: ' ', issues: [], entities: [] },
       ],
     });
     await expect(client().translate(items)).rejects.toMatchObject({
