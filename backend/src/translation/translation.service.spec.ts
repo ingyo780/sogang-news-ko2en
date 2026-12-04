@@ -21,6 +21,7 @@ function setup() {
     reviewedAt: null,
     translationInstructions: null,
     reviewChecks: [],
+    reviewIssues: [],
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
     contentBlocks: [
@@ -59,13 +60,22 @@ function setup() {
   const llm = {
     assertConfigured: vi.fn(),
     translate: vi.fn().mockResolvedValue([
-      { id: 'title', textEn: 'News from the Office of Public Affairs' },
+      {
+        id: 'title',
+        textEn: 'News from the Office of Public Affairs',
+        issues: [],
+      },
       {
         id: 'body',
         textEn:
           'The Office of Academic Administration made an announcement.\nSecond line',
+        issues: ['"두 번째 줄" 확인 필요'],
       },
-      { id: 'image:photo', textEn: 'Office of Public Affairs photo' },
+      {
+        id: 'image:photo',
+        textEn: 'Office of Public Affairs photo',
+        issues: ['"사진" 확인 필요'],
+      },
     ]),
   };
   const service = new TranslationService(
@@ -107,6 +117,26 @@ describe('article translation lifecycle', () => {
         data: { captionEn: 'Office of Public Affairs photo' },
       }),
     );
+  });
+  it('saves AI-flagged issues with the paragraph or caption they belong to', async () => {
+    const { service, article, prisma } = setup();
+    await service.translateArticle(article.id);
+    expect(
+      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
+    ).toEqual([
+      {
+        id: expect.any(String),
+        key: 'text:body',
+        reason: '"두 번째 줄" 확인 필요',
+        resolved: false,
+      },
+      {
+        id: expect.any(String),
+        key: 'image:photo',
+        reason: '"사진" 확인 필요',
+        resolved: false,
+      },
+    ]);
   });
   it('does not call the model when the article is already translating or approved', async () => {
     const { service, article, prisma, llm } = setup();

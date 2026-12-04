@@ -1,7 +1,11 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { ArticleStatus } from '../generated/prisma/client.js';
 import { ArticlesService } from '../articles/articles.service.js';
-import type { ArticleResponse } from '../articles/article.types.js';
+import type {
+  ArticleResponse,
+  ReviewIssue,
+} from '../articles/article.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LlmClient } from './llm.client.js';
 import type { GlossaryEntry, TranslationItem } from './llm.client.js';
@@ -110,6 +114,16 @@ export class TranslationService {
           ? block
           : { ...block, textEn: translated.get(block.id) ?? null },
       );
+      // AI가 표시한 [확인 필요]를 어느 문단·캡션의 것인지와 함께 저장한다
+      const reviewIssues: ReviewIssue[] = result.flatMap((item) =>
+        item.issues.map((reason) => ({
+          id: randomUUID(),
+          key: item.id.startsWith(CAPTION_PREFIX) ? item.id : `text:${item.id}`,
+          reason,
+          resolved: false,
+        })),
+      );
+      this.logger.log(`확인 필요 항목 ${reviewIssues.length}개를 저장합니다.`);
       await this.prisma.$transaction(async (tx) => {
         const saved = await tx.article.updateMany({
           where: { id, status: 'TRANSLATING', updatedAt: startedAt },
@@ -120,6 +134,7 @@ export class TranslationService {
             reviewedVersion: null,
             reviewedAt: null,
             reviewChecks: [],
+            reviewIssues,
             translationInstructions: input.instructions?.trim() || null,
           },
         });

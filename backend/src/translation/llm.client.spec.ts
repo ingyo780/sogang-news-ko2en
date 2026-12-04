@@ -35,8 +35,8 @@ describe('translation response validation', () => {
   it('includes editor guidance while keeping the structured output contract', async () => {
     respond({
       items: [
-        { id: 'title', textEn: 'Title' },
-        { id: 'body', textEn: 'Body' },
+        { id: 'title', textEn: 'Title', issues: [] },
+        { id: 'body', textEn: 'Body', issues: [] },
       ],
     });
     await client().translate(items, [], 'Use short sentences.');
@@ -61,8 +61,8 @@ describe('translation response validation', () => {
   it('matches IDs rather than output order and preserves line breaks', async () => {
     respond({
       items: [
-        { id: 'body', textEn: 'First\nSecond' },
-        { id: 'title', textEn: ' Title ' },
+        { id: 'body', textEn: 'First\nSecond', issues: [] },
+        { id: 'title', textEn: ' Title ', issues: [] },
       ],
     });
     expect(
@@ -70,12 +70,37 @@ describe('translation response validation', () => {
         { ko: '발전홍보팀', en: 'Office of Public Affairs' },
       ]),
     ).toEqual([
-      { id: 'title', textEn: 'Title' },
-      { id: 'body', textEn: 'First\nSecond' },
+      { id: 'title', textEn: 'Title', issues: [] },
+      { id: 'body', textEn: 'First\nSecond', issues: [] },
     ]);
     expect(JSON.parse(request.mock.calls[0][0].input).glossary).toEqual([
       { ko: '발전홍보팀', en: 'Office of Public Affairs' },
     ]);
+  });
+  it('returns trimmed issue reasons for each item and drops empty ones', async () => {
+    respond({
+      items: [
+        { id: 'title', textEn: 'Title', issues: [] },
+        {
+          id: 'body',
+          textEn: 'Body',
+          issues: [' "홍길동"을 "Hong Gil-dong"으로 옮겼습니다. ', ' '],
+        },
+      ],
+    });
+    expect(await client().translate(items)).toEqual([
+      { id: 'title', textEn: 'Title', issues: [] },
+      {
+        id: 'body',
+        textEn: 'Body',
+        issues: ['"홍길동"을 "Hong Gil-dong"으로 옮겼습니다.'],
+      },
+    ]);
+    expect(request.mock.calls[0][0].instructions).toContain('In issues');
+    expect(
+      request.mock.calls[0][0].text.format.schema.properties.items.items
+        .required,
+    ).toContain('issues');
   });
   it.each([
     null,
@@ -83,6 +108,18 @@ describe('translation response validation', () => {
     { items: null },
     { items: 'wrong' },
     { items: [{ id: 'title', textEn: 123 }] },
+    {
+      items: [
+        { id: 'title', textEn: 'A' },
+        { id: 'body', textEn: 'B' },
+      ],
+    },
+    {
+      items: [
+        { id: 'title', textEn: 'A', issues: [1] },
+        { id: 'body', textEn: 'B', issues: [] },
+      ],
+    },
     {
       items: [
         { id: 'title', textEn: 'A' },
@@ -103,14 +140,14 @@ describe('translation response validation', () => {
     });
   });
   it('rejects missing or empty translations', async () => {
-    respond({ items: [{ id: 'title', textEn: 'Title' }] });
+    respond({ items: [{ id: 'title', textEn: 'Title', issues: [] }] });
     await expect(client().translate(items)).rejects.toMatchObject({
       response: { code: 'TRANSLATION_INCOMPLETE' },
     });
     respond({
       items: [
-        { id: 'title', textEn: 'Title' },
-        { id: 'body', textEn: ' ' },
+        { id: 'title', textEn: 'Title', issues: [] },
+        { id: 'body', textEn: ' ', issues: [] },
       ],
     });
     await expect(client().translate(items)).rejects.toMatchObject({

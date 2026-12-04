@@ -10,6 +10,14 @@ export type ArticleContentBlock =
     }
   | { type: 'image'; imageId: string };
 
+// AI가 [확인 필요]로 표시한 항목. 검토 화면에서 해당 영문 문단·캡션 옆에 보여 준다
+export type ReviewIssue = {
+  id: string;
+  key: string; // 'text:블록ID' 또는 'image:이미지ID'
+  reason: string; // 무엇을 왜 확인해야 하는지 (한국어 한 문장)
+  resolved: boolean;
+};
+
 export interface ArticleImageResponse {
   id: string;
   sourceUrl: string;
@@ -35,11 +43,12 @@ export interface ArticleResponse {
   reviewedAt: string | null;
   translationInstructions: string | null;
   reviewChecks: string[];
+  reviewIssues: ReviewIssue[];
 }
 
 export type ArticleSummaryResponse = Omit<
   ArticleResponse,
-  'contentBlocks' | 'images' | 'reviewChecks'
+  'contentBlocks' | 'images' | 'reviewChecks' | 'reviewIssues'
 > & {
   titleKo: string;
   titleEn: string | null;

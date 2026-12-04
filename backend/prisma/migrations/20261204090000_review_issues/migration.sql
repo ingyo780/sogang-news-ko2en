@@ -1,0 +1,1 @@
+ALTER TABLE "Article" ADD COLUMN "reviewIssues" JSONB NOT NULL DEFAULT '[]';

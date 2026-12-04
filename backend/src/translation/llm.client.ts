@@ -15,6 +15,7 @@ export interface TranslationItem {
 export interface TranslatedItem {
   id: string;
   textEn: string;
+  issues: string[]; // [확인 필요] 이유. 없으면 빈 배열
 }
 
 // 용어 목록 한 줄
@@ -31,9 +32,12 @@ const INSTRUCTIONS = [
   'Keep line breaks where the Korean text has them.',
   'Keep names, numbers, dates and titles accurate. Do not add or leave out information.',
   'The input may include a glossary of official English names of Sogang University units. When one of these Korean names appears, use the given English name exactly.',
+  'In issues, list each organization name, job title or person name in the item whose official English form you cannot confirm from the glossary or the source text. Still translate it as best you can.',
+  'Write each issue as one short Korean sentence that quotes the Korean expression and the English you used, and says why it needs checking.',
+  'Do not list names that appear in the glossary. Use an empty array when nothing needs checking.',
 ].join('\n');
 
-// 답을 반드시 { items: [{ id, textEn }] } 모양의 JSON으로 받기 위한 스키마
+// 답을 반드시 { items: [{ id, textEn, issues }] } 모양의 JSON으로 받기 위한 스키마
 const RESULT_SCHEMA = {
   type: 'object',
   properties: {
@@ -44,8 +48,9 @@ const RESULT_SCHEMA = {
         properties: {
           id: { type: 'string' },
           textEn: { type: 'string' },
+          issues: { type: 'array', items: { type: 'string' } },
         },
-        required: ['id', 'textEn'],
+        required: ['id', 'textEn', 'issues'],
         additionalProperties: false,
       },
     },
@@ -53,6 +58,10 @@ const RESULT_SCHEMA = {
   required: ['items'],
   additionalProperties: false,
 };
+
+// 문자열만 들어 있는 배열인지 확인
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 
 // OpenAI를 부르는 곳은 이 파일 하나뿐이다.
 @Injectable()
@@ -163,19 +172,26 @@ export class LlmClient {
       throw invalid();
     const expected = new Set(items.map((item) => item.id));
     const translated = new Map<string, string>();
+    const issues = new Map<string, string[]>();
     for (const item of result.items as unknown[]) {
       if (
         !item ||
         typeof item !== 'object' ||
         !('id' in item) ||
         !('textEn' in item) ||
+        !('issues' in item) ||
         typeof item.id !== 'string' ||
         typeof item.textEn !== 'string' ||
+        !isStringArray(item.issues) ||
         !expected.has(item.id) ||
         translated.has(item.id)
       )
         throw invalid();
       translated.set(item.id, item.textEn.trim());
+      issues.set(
+        item.id,
+        item.issues.map((issue) => issue.trim()).filter((issue) => issue),
+      );
     }
     const missing = items.filter((item) => !translated.get(item.id));
     if (missing.length > 0) {
@@ -187,6 +203,7 @@ export class LlmClient {
     return items.map((item) => ({
       id: item.id,
       textEn: translated.get(item.id) ?? '',
+      issues: issues.get(item.id) ?? [],
     }));
   }
 }

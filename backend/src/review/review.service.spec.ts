@@ -22,6 +22,7 @@ function setup() {
     reviewedAt: null,
     translationInstructions: null,
     reviewChecks: [],
+    reviewIssues: [],
     contentBlocks: [
       { id: 'title', type: 'title', textKo: '제목', textEn: 'Title' },
       { type: 'image', imageId: 'photo' },
