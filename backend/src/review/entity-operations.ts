@@ -6,6 +6,7 @@ export type ReviewEntity = {
   source: string;
   canonicalEn: string | null;
   confirmed: boolean;
+  officialSource?: string;
   occurrences: {
     key: string;
     text: string;
@@ -41,6 +42,26 @@ export interface EntityChange {
 export const normalizeName = (text: string) =>
   text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 
+// Only established, unambiguous campus abbreviations belong here. Similar
+// names of unrelated institutions must never be joined by edit distance.
+export const ORG_UNIT_ALIASES: Readonly<Record<string, string>> = {
+  컴공: '컴퓨터공학',
+  컴공과: '컴퓨터공학',
+  전자과: '전자공학',
+  기계과: '기계공학',
+  화생공: '화공생명공학',
+  화공과: '화공생명공학',
+  국문과: '국어국문학',
+};
+
+export function isOtherUniversity(before: string): boolean {
+  const institution =
+    /([가-힣A-Za-z]+대학교|서울대|연세대|고려대|성균관대|한양대|중앙대|경희대|이화여대|KAIST|POSTECH)\s*(?:의\s*)?$/iu.exec(
+      before,
+    )?.[1];
+  return !!institution && !institution.includes('서강');
+}
+
 // The organization chart also contains bare subject names such as 화학 and 사학.
 // Require department/major context instead of treating ordinary subject words
 // or substrings of 박사학위 and 화학적 as university organizations.
@@ -54,45 +75,62 @@ export function matchingOrgUnits<T extends { ko: string }>(
   for (const unit of [...units].sort(
     (a, b) => b.ko.replace(/\s/g, '').length - a.ko.replace(/\s/g, '').length,
   )) {
-    const name = unit.ko.replace(/[\s.·∙・‧]/g, '');
-    if (!name) continue;
-    const pattern = new RegExp(
-      Array.from(name)
-        .map((character) => character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('[\\s.·∙・‧]*'),
-      'gu',
-    );
-    const complete =
-      /(?:대학원|대학|학부|학과|전공|처|팀|센터|연구소|상담소|실|단|관|부|원|장|위원회|회의|기숙사|학사|언론사|랩)$/.test(
-        name,
+    const canonical = unit.ko.replace(/[\s.·∙・‧]/g, '');
+    const forms = [
+      canonical,
+      ...Object.entries(ORG_UNIT_ALIASES)
+        .filter(([, target]) => target === canonical)
+        .map(([alias]) => alias),
+    ];
+    for (const name of forms) {
+      if (!name) continue;
+      const pattern = new RegExp(
+        Array.from(name)
+          .map((character) => character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('[\\s.·∙・‧]*'),
+        'gu',
       );
-    for (const match of source.matchAll(pattern)) {
-      const start = match.index;
-      const end = start + match[0].length;
-      if (claimed.some((span) => span.start < end && span.end > start))
-        continue;
-      const before = source.slice(0, start);
-      const after = source.slice(end);
-      if (/[\p{L}\p{N}]$/u.test(before)) continue;
-      const tail = after.replace(/^\s+/, '');
-      const department =
-        /^(?:학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
-          tail,
+      const complete =
+        /(?:대학원|대학|학부|학과|전공|처|팀|센터|연구소|상담소|실|단|관|부|원|장|위원회|회의|기숙사|학사|언론사|랩)$/.test(
+          name,
         );
-      const alumni =
-        /[([（]\s*$/u.test(before) &&
-        /^['’]?\d{2,4}(?=$|[^\p{L}\p{N}])/u.test(tail);
-      const labeled = /(?:학과|학부|전공)\s*[:：]\s*$/u.test(before);
-      const completeTail =
-        !after ||
-        /^[^\p{L}\p{N}]/u.test(after) ||
-        /^(?:[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
-          after,
-        );
-      if (!(complete ? completeTail : department || alumni || labeled))
-        continue;
-      found.add(unit);
-      claimed.push({ start, end });
+      for (const match of source.matchAll(pattern)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (claimed.some((span) => span.start < end && span.end > start))
+          continue;
+        const before = source.slice(0, start);
+        const after = source.slice(end);
+        if (/[\p{L}\p{N}]$/u.test(before)) continue;
+        if (isOtherUniversity(before)) continue;
+        const tail = after.replace(/^\s+/, '');
+        const department =
+          /^(?:학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
+            tail,
+          );
+        const alumni =
+          /[([（]\s*$/u.test(before) &&
+          /^['’]?\d{2,4}(?=$|[^\p{L}\p{N}])/u.test(tail);
+        const labeled = /(?:학과|학부|전공)\s*[:：]\s*$/u.test(before);
+        const completeTail =
+          !after ||
+          /^[^\p{L}\p{N}]/u.test(after) ||
+          /^(?:[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
+            after,
+          );
+        const alias =
+          name !== canonical &&
+          completeTail &&
+          /(?:본교|서강|교내|학과|학부|전공|소속|교수|연구팀|학생|동문|학번)/u.test(
+            source.slice(Math.max(0, start - 30), end + 50),
+          );
+        if (
+          !(complete ? completeTail : department || alumni || labeled || alias)
+        )
+          continue;
+        found.add(unit);
+        claimed.push({ start, end });
+      }
     }
   }
   return units.filter((unit) => found.has(unit));
@@ -157,8 +195,10 @@ export function completeEntityOccurrences(
     ];
     for (const segment of segments) {
       if (
-        entity.identity.startsWith('official:')
-          ? !matchingOrgUnits(segment.ko, [{ ko: entity.source }]).length
+        entity.officialSource || entity.identity.startsWith('official:')
+          ? !matchingOrgUnits(segment.ko, [
+              { ko: entity.officialSource ?? entity.source },
+            ]).length
           : !segment.ko
               .replace(/\s/g, '')
               .includes(entity.source.replace(/\s/g, ''))

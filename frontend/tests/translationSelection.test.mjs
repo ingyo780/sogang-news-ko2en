@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  readTranslationSelection,
+  saveTranslationSelection,
+  mapConcurrent,
+} from "../src/utils/translationSelection.ts";
+import { parseWorkspace } from "../src/utils/collectionWorkspace.ts";
+import { completeCollectionResults } from "../src/api/articles.ts";
+
+test("all pages of a completed collection are handed to the workspace", async () => {
+  const original = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    const cursor = new URL(String(url), "http://localhost").searchParams.get(
+      "after",
+    );
+    return new Response(
+      JSON.stringify({
+        id: "batch",
+        items: cursor === "100" ? [{ sourceId: "101" }] : [{ sourceId: "102" }],
+        nextCursor: cursor === "100" ? "101" : null,
+      }),
+    );
+  };
+  try {
+    const result = await completeCollectionResults({
+      id: "batch",
+      items: [{ sourceId: "100" }],
+      nextCursor: "100",
+    });
+    assert.deepEqual(
+      result.items.map((item) => item.sourceId),
+      ["100", "101", "102"],
+    );
+    assert.equal(result.nextCursor, null);
+    assert.equal(requests.length, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("all 250 collected articles survive workspace persistence and the translation handoff", () => {
+  const ids = Array.from(
+    { length: 250 },
+    (_, index) =>
+      `${String(index).padStart(8, "0")}-1111-4111-8111-111111111111`,
+  );
+  const original = globalThis.sessionStorage;
+  const data = new Map();
+  globalThis.sessionStorage = {
+    setItem: (key, value) => data.set(key, value),
+    getItem: (key) => data.get(key) ?? null,
+  };
+  try {
+    assert.deepEqual(
+      parseWorkspace(JSON.stringify({ ids, selectedIds: ids })).ids,
+      ids,
+    );
+    const selection = saveTranslationSelection([...ids, ids[0]]);
+    assert.deepEqual(
+      readTranslationSelection(new URLSearchParams({ selection })),
+      ids,
+    );
+    assert.deepEqual(
+      readTranslationSelection(new URLSearchParams({ ids: ids.join(",") })),
+      ids,
+    );
+  } finally {
+    globalThis.sessionStorage = original;
+  }
+});
+test("loading many articles bounds concurrency while preserving order and individual failures", async () => {
+  let active = 0;
+  let maximum = 0;
+  const result = await mapConcurrent(
+    Array.from({ length: 30 }, (_, i) => i),
+    async (value) => {
+      active++;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      if (value === 11) throw new Error("missing");
+      return value;
+    },
+    4,
+  );
+  assert.equal(maximum, 4);
+  assert.equal(result[11].status, "rejected");
+  assert.deepEqual(
+    result
+      .filter((item) => item.status === "fulfilled")
+      .map((item) => item.value),
+    Array.from({ length: 30 }, (_, i) => i).filter((i) => i !== 11),
+  );
+});

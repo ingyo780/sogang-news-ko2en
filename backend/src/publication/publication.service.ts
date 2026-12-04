@@ -38,6 +38,7 @@ function result(job: Publication): PublicationResponse {
   return {
     articleId: job.articleId,
     state: job.state,
+    reviewMode: job.reviewMode,
     phase: job.phase,
     attempts: job.attempts,
     uploadedImages: Object.keys(mediaOf(job)).length,
@@ -97,6 +98,10 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       });
   }
 
+  assertEnabled() {
+    this.requireEnabled();
+  }
+
   async get(articleId: string) {
     const job = await this.prisma.publication.findUnique({
       where: { articleId },
@@ -109,7 +114,13 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
     return result(job);
   }
 
-  async start(articleId: string) {
+  async start(
+    articleId: string,
+    options: {
+      reviewMode?: 'MANUAL' | 'SKIPPED';
+      expectedUpdatedAt?: string;
+    } = {},
+  ) {
     this.requireEnabled();
     const previous = await this.prisma.publication.findUnique({
       where: { articleId },
@@ -135,7 +146,22 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
         message: '기사를 찾을 수 없습니다.',
       });
     if (
+      options.expectedUpdatedAt &&
+      article.updatedAt.getTime() !== Date.parse(options.expectedUpdatedAt)
+    )
+      throw new ConflictException({
+        code: 'ARTICLE_CHANGED',
+        message:
+          '자동 게시 준비 중 기사 내용이 변경되었습니다. 최신 내용을 확인하세요.',
+      });
+    const reviewMode = previous?.reviewMode ?? options.reviewMode ?? 'MANUAL';
+    const skipReview = reviewMode === 'SKIPPED';
+    if (
       article.status !== 'APPROVED' &&
+      !(
+        skipReview &&
+        ['IN_REVIEW', 'NEEDS_CONFIRMATION'].includes(article.status)
+      ) &&
       !(previous?.state === 'FAILED' && article.status === 'UPLOAD_FAILED')
     ) {
       throw new ConflictException({
@@ -144,15 +170,19 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       });
     }
     // 승인할 때도 막지만, 게시 요청에서도 확인 필요 항목이 남았는지 한 번 더 본다
-    if (toReviewIssues(article.reviewIssues).some((issue) => !issue.resolved))
+    if (
+      !skipReview &&
+      toReviewIssues(article.reviewIssues).some((issue) => !issue.resolved)
+    )
       throw new ConflictException({
         code: 'REVIEW_ISSUES_UNRESOLVED',
         message: '확인 필요 항목을 모두 확인한 뒤 게시해 주세요.',
       });
     const snapshot = publicationSnapshot(article);
     if (
-      !article.reviewedAt ||
-      article.reviewedVersion !== article.contentVersion
+      !skipReview &&
+      (!article.reviewedAt ||
+        article.reviewedVersion !== article.contentVersion)
     ) {
       throw new ConflictException({
         code: 'ARTICLE_REVIEW_REQUIRED',
@@ -212,6 +242,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           targetUrl: this.wordpress.baseUrl,
           snapshot: asJson(snapshot),
           snapshotHash: hash,
+          reviewMode,
         },
         update: {
           ...(replaceUnusedSnapshot

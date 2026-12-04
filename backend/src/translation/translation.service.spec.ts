@@ -87,6 +87,144 @@ function setup() {
 }
 
 describe('article translation lifecycle', () => {
+  it('does not let a scientific term override a department glossary on retranslation', async () => {
+    const { service, article, llm } = setup();
+    article.contentBlocks = [
+      {
+        id: 'title',
+        type: 'title',
+        textKo: '화학과 교수',
+        textEn: 'Department of Chemistry professor',
+      },
+      {
+        id: 'body',
+        type: 'paragraph',
+        textKo: '화학 정보',
+        textEn: 'chemical information',
+      },
+    ];
+    article.images = [];
+    article.reviewEntities = [
+      {
+        id: 'department',
+        identity: 'department',
+        source: '화학과',
+        kind: 'organization',
+        canonicalEn: 'Department of Chemistry',
+        confirmed: true,
+        occurrences: [],
+      },
+      {
+        id: 'chemical',
+        identity: 'chemical',
+        source: '화학',
+        kind: 'term',
+        canonicalEn: 'chemical',
+        confirmed: true,
+        occurrences: [],
+      },
+    ];
+    llm.translate.mockResolvedValueOnce([
+      {
+        id: 'title',
+        textEn: 'Department of Chemistry professor',
+        issues: [],
+        entities: [
+          {
+            entityKey: 'department',
+            kind: 'organization',
+            source: '화학과',
+            translation: 'Department of Chemistry',
+            occurrence: 0,
+            role: 'name',
+            reason: '',
+          },
+        ],
+      },
+      {
+        id: 'body',
+        textEn: 'chemical information',
+        issues: [],
+        entities: [
+          {
+            entityKey: 'chemical',
+            kind: 'term',
+            source: '화학',
+            translation: 'chemical',
+            occurrence: 0,
+            role: 'name',
+            reason: '',
+          },
+        ],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(llm.translate.mock.calls[0][1]).toEqual(
+      expect.arrayContaining([{ ko: '화학', en: 'Department of Chemistry' }]),
+    );
+    expect(llm.translate.mock.calls[0][1]).not.toContainEqual({
+      ko: '화학',
+      en: 'chemical',
+    });
+  });
+  it('saves one consistent spelling across the title, body and caption using a single model request', async () => {
+    const { service, article, llm, prisma } = setup();
+    article.contentBlocks = [
+      {
+        id: 'title',
+        type: 'title',
+        textKo: '박준우 교수 연구팀',
+        textEn: null,
+      },
+      {
+        id: 'body',
+        type: 'paragraph',
+        textKo: '박준우 교수와 박준우 교수',
+        textEn: null,
+      },
+      { type: 'image', imageId: 'photo' },
+    ];
+    article.images[0].captionKo = '박준우 교수';
+    const entity = {
+      entityKey: 'park',
+      kind: 'person',
+      source: '박준우',
+      occurrence: 0,
+      role: 'name',
+      reason: '공식 영문 이름 확인',
+    };
+    llm.translate.mockResolvedValueOnce([
+      {
+        id: 'title',
+        textEn: 'Professor Junwoo Park’s team',
+        issues: [],
+        entities: [{ ...entity, translation: 'Junwoo Park' }],
+      },
+      {
+        id: 'body',
+        textEn: 'Jun-woo Park met Jun-woo Park.',
+        issues: [],
+        entities: [
+          { ...entity, translation: 'Jun-woo Park' },
+          { ...entity, translation: 'Jun-woo Park', occurrence: 1 },
+        ],
+      },
+      {
+        id: 'image:photo',
+        textEn: 'Professor Jun Woo Park',
+        issues: [],
+        entities: [{ ...entity, translation: 'Jun Woo Park' }],
+      },
+    ]);
+    await service.translateArticle(article.id);
+    expect(llm.translate).toHaveBeenCalledTimes(1);
+    const saved = prisma.article.updateMany.mock.calls[1][0].data;
+    expect(saved.contentBlocks[1].textEn).toBe('Junwoo Park met Junwoo Park.');
+    expect(prisma.articleImage.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { captionEn: 'Professor Junwoo Park' } }),
+    );
+    expect(toReviewIssues(saved.reviewIssues)).toHaveLength(1);
+  });
   it('includes text and captions, sends matching official unit names and saves under the translation lock', async () => {
     const { service, article, llm, prisma } = setup();
     await service.translateArticle(article.id);

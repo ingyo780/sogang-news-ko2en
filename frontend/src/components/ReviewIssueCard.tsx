@@ -44,12 +44,19 @@ export default function ReviewIssueCard({
         {categories[issue.category ?? "ambiguity"]}
         {issue.source ? ` · ${issue.source}` : ""}
       </strong>
-      {spellings && <p>{entity ? "현재 표기" : "검토 당시 번역"}: {spellings}</p>}
+      {spellings && (
+        <p>
+          {entity ? "현재 표기" : "검토 당시 번역"}: {spellings}
+        </p>
+      )}
       {(entity?.canonicalEn ?? issue.expected) && (
         <p>확정 표기: {entity?.canonicalEn ?? issue.expected}</p>
       )}
       <p className="preserve-lines">{issue.reason}</p>
       <div className="issue-actions">
+        <button onClick={() => onJump(issue.key)}>
+          {labelFor(issue.key)} 보기
+        </button>
         <label className="inline-check">
           <input
             type="checkbox"

@@ -6,13 +6,20 @@ import type { ArticleSummary } from "../types";
 import { statusLabel } from "../utils/articleStatus";
 import ErrorNotice from "./ErrorNotice";
 import { ApiError, asApiError } from "../utils/apiError";
+import AutomaticPublicationPanel from "./AutomaticPublicationPanel";
+import { saveTranslationSelection } from "../utils/translationSelection";
 
 interface Props {
   targets: ArticleSummary[];
   onRemove: (url: string) => void;
+  onAutomaticComplete: () => void;
 }
 
-export default function TranslationPanel({ targets, onRemove }: Props) {
+export default function TranslationPanel({
+  targets,
+  onRemove,
+  onAutomaticComplete,
+}: Props) {
   const navigate = useNavigate();
   const [config, setConfig] = useState<TranslationConfiguration | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -34,10 +41,20 @@ export default function TranslationPanel({ targets, onRemove }: Props) {
   );
   function openWorkspace() {
     if (!targets.length) return;
-    const query = new URLSearchParams({
-      ids: targets.map((article) => article.id).join(","),
-      start: "1",
-    });
+    let query: URLSearchParams;
+    try {
+      query = new URLSearchParams({
+        selection: saveTranslationSelection(
+          targets.map((article) => article.id),
+        ),
+        start: "1",
+      });
+    } catch {
+      query = new URLSearchParams({
+        ids: targets.map((article) => article.id).join(","),
+        start: "1",
+      });
+    }
     navigate(`/translate?${query}`);
   }
   return (
@@ -98,6 +115,20 @@ export default function TranslationPanel({ targets, onRemove }: Props) {
       >
         선택 기사 번역·검증 시작 ({targets.length}건)
       </button>
+      <AutomaticPublicationPanel
+        articleIds={targets.map((article) => article.id)}
+        disabled={
+          !targets.length ||
+          (targets.some(
+            (article) =>
+              ["COLLECTED", "TRANSLATION_FAILED", "REJECTED"].includes(
+                article.status,
+              ) || !article.titleEn,
+          ) &&
+            !config?.configured)
+        }
+        onComplete={onAutomaticComplete}
+      />
       <p className="hint">
         작업 화면 상단에서 기사를 전환하고, 하단에서 검사 완료와 게시를
         진행합니다.

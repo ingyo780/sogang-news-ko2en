@@ -32,7 +32,10 @@ function setup() {
   prisma.$transaction.mockImplementation((callback) => callback(prisma));
   const service = new PublicationService(
     prisma as unknown as PrismaService,
-    { baseUrl: 'http://localhost:8080' } as WordPressClient,
+    {
+      baseUrl: 'http://localhost:8080',
+      getCategoryId: vi.fn().mockResolvedValue(3),
+    } as unknown as WordPressClient,
     { read: vi.fn() } as unknown as PublicationFiles,
     new ConfigService({ PUBLISHING_ENABLED: true }),
   );
@@ -40,6 +43,66 @@ function setup() {
 }
 
 describe('publication approval boundary', () => {
+  it('records skipped review without changing unresolved issues or forging approval metadata', async () => {
+    const { service, article, prisma } = setup();
+    article.status = 'NEEDS_CONFIRMATION';
+    article.publishedAt = new Date('2026-11-20');
+    article.reviewedAt = null;
+    article.reviewedVersion = null;
+    article.reviewIssues = [
+      { id: 'issue', key: 'text:title', reason: '이름 확인', resolved: false },
+    ];
+    prisma.publication.upsert.mockImplementation(async ({ create }) => ({
+      ...create,
+      state: 'QUEUED',
+      phase: 'QUEUED',
+      media: {},
+      attempts: 0,
+      postId: null,
+    }));
+    const result = await service.start(article.id, {
+      reviewMode: 'SKIPPED',
+      expectedUpdatedAt: article.updatedAt.toISOString(),
+    });
+    expect(result.reviewMode).toBe('SKIPPED');
+    expect(prisma.publication.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ reviewMode: 'SKIPPED' }),
+      }),
+    );
+    expect(prisma.article.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'PUBLISHING' } }),
+    );
+    expect(article.reviewIssues[0]).toMatchObject({ resolved: false });
+    expect(article.reviewedAt).toBeNull();
+  });
+  it('keeps normal publication approval mandatory for the same unreviewed article', async () => {
+    const { service, article } = setup();
+    article.status = 'NEEDS_CONFIRMATION';
+    await expect(service.start(article.id)).rejects.toMatchObject({
+      response: { code: 'ARTICLE_NOT_APPROVED' },
+    });
+  });
+  it('blocks missing source date even when review is skipped', async () => {
+    const { service, article, prisma } = setup();
+    article.status = 'IN_REVIEW';
+    await expect(
+      service.start(article.id, { reviewMode: 'SKIPPED' }),
+    ).rejects.toMatchObject({
+      response: { code: 'SOURCE_PUBLICATION_DATE_MISSING' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+  it('blocks a stale automatic publication request before creating remote resources', async () => {
+    const { service, article, prisma } = setup();
+    await expect(
+      service.start(article.id, {
+        reviewMode: 'SKIPPED',
+        expectedUpdatedAt: '2020-01-01T00:00:00Z',
+      }),
+    ).rejects.toMatchObject({ response: { code: 'ARTICLE_CHANGED' } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
   it('blocks an unclassified article before creating a remote post', async () => {
     const { service, article, prisma } = setup();
     article.publishedAt = new Date('2026-11-20');

@@ -42,6 +42,10 @@ import {
 import type { ReviewDraft } from "../utils/reviewWorkspace";
 import { statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
+import {
+  mapConcurrent,
+  readTranslationSelection,
+} from "../utils/translationSelection";
 
 type Editor = {
   key: string;
@@ -69,14 +73,7 @@ const messageOf = (error: unknown) =>
 
 export default function TranslationWorkspacePage() {
   const [params] = useSearchParams();
-  const ids = useMemo(
-    () =>
-      [...new Set((params.get("ids") || "").split(",").filter(Boolean))].slice(
-        0,
-        100,
-      ),
-    [params],
-  );
+  const ids = useMemo(() => readTranslationSelection(params), [params]);
   const autoStart = params.get("start") === "1";
   return (
     <TranslationWorkspace
@@ -195,9 +192,7 @@ function TranslationWorkspace({
                   .map((article) => article.id),
               ),
         ]);
-        const results = await Promise.allSettled(
-          targets.map((id) => getArticle(id)),
-        );
+        const results = await mapConcurrent(targets, getArticle);
         if (!active) return;
         const values = results.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : [],
@@ -256,7 +251,7 @@ function TranslationWorkspace({
         }
         if (active)
           setNotice(
-            "번역이 끝났습니다. 원문과 영문을 대조하고 영문 문단 아래의 확인 필요 항목을 검토해 주세요.",
+            "번역이 끝났습니다. 원문과 영문을 대조하고 우측 확인 필요 항목을 검토해 주세요.",
           );
       } catch (error) {
         if (active) setError(asApiError(error));
@@ -370,7 +365,7 @@ function TranslationWorkspace({
         : reviewErrors.length
           ? reviewErrors[0]
           : !complete
-            ? `확인 필요 항목 ${remaining}개가 남았습니다. 영문 문단 아래의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
+            ? `확인 필요 항목 ${remaining}개가 남았습니다. 우측 항목의 확인 완료를 모두 체크하면 검사 완료가 켜집니다.${dirty ? "" : " 체크하거나 영문을 고치면 임시저장이 켜집니다."}`
             : issues.length
               ? "확인 필요 항목을 모두 확인했습니다. 검사 완료를 누르면 이 기사를 게시할 수 있습니다."
               : "확인 필요 항목이 없습니다. 원문과 대조한 뒤 검사 완료를 누르면 이 기사를 게시할 수 있습니다.";
@@ -417,6 +412,9 @@ function TranslationWorkspace({
     pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
   function switchArticle(id: string) {
+    setCategoryOpen(false);
+    setSourceDateOpen(false);
+    setCategoryError(null);
     setUndo(null);
     setEntityEditor(null);
     setActiveId(id);
@@ -849,57 +847,9 @@ function TranslationWorkspace({
         <>
           <div className="workspace-article-meta">
             <span className="status-badge">{statusLabel[article.status]}</span>
-            <span className="category-badge">
-              {categoryLabels[article.category ?? "UNKNOWN"]}
-            </span>
-            <button
-              className="metadata-button"
-              disabled={
-                busy ||
-                ![
-                  "COLLECTED",
-                  "IN_REVIEW",
-                  "NEEDS_CONFIRMATION",
-                  "TRANSLATION_FAILED",
-                  "APPROVED",
-                  "UPLOAD_FAILED",
-                ].includes(article.status)
-              }
-              onClick={() => openCategory()}
-            >
-              분류 확인
-            </button>
             <a href={article.sourceUrl} target="_blank" rel="noreferrer">
               원문 기사
             </a>
-            <span className="hint">
-              원문 게시일:{" "}
-              {article.publishedAt
-                ? new Intl.DateTimeFormat("ko-KR", {
-                    timeZone: "Asia/Seoul",
-                    year: "numeric",
-                    month: "2-digit",
-                    day: "2-digit",
-                  }).format(new Date(article.publishedAt))
-                : "확인 필요"}
-            </span>
-            <button
-              className="metadata-button"
-              disabled={
-                busy ||
-                ![
-                  "COLLECTED",
-                  "IN_REVIEW",
-                  "NEEDS_CONFIRMATION",
-                  "TRANSLATION_FAILED",
-                  "APPROVED",
-                  "UPLOAD_FAILED",
-                ].includes(article.status)
-              }
-              onClick={() => setSourceDateOpen(true)}
-            >
-              게시일 확인
-            </button>
             {backup?.articleId === article.id && (
               <button
                 className="metadata-button"
@@ -925,237 +875,344 @@ function TranslationWorkspace({
             </p>
           )}
           {/* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)에 놓여 함께 스크롤된다 */}
-          <section
-            className="translation-grid"
-            aria-label="국문·영문 대조"
-            aria-busy={busyLabel.includes("번역")}
-          >
-            <div className="translation-scroll" ref={scrollRef}>
-              <div className="translation-row translation-heading-row">
-                <header className="language-heading">
-                  <h2>
-                    KOR <span>국문 원문</span>
-                  </h2>
-                </header>
-                <header className="language-heading">
-                  <h2>
-                    EN <span>영문 번역</span>
-                  </h2>
-                  <div className="language-heading-tools">
-                    <span className="hint">
-                      확인 {issues.length - pending.length}/{issues.length}
-                    </span>
-                    {nextPendingKey && (
-                      <button
-                        className="issue-jump"
-                        onClick={() => jump(nextPendingKey)}
+          <div className="review-columns">
+            <section
+              className="translation-grid"
+              aria-label="국문·영문 대조"
+              aria-busy={busyLabel.includes("번역")}
+            >
+              <div className="translation-scroll" ref={scrollRef}>
+                <div className="translation-row translation-heading-row">
+                  <header className="language-heading">
+                    <h2>
+                      KOR <span>국문 원문</span>
+                    </h2>
+                  </header>
+                  <header className="language-heading">
+                    <h2>
+                      EN <span>영문 번역</span>
+                    </h2>
+                  </header>
+                </div>
+                <div
+                  className="translation-rows"
+                  style={{ fontSize: `${fontSize}px`, lineHeight }}
+                >
+                  {working.contentBlocks.map((block, blockIndex) => {
+                    const key =
+                      block.type === "image"
+                        ? `image:${block.imageId}`
+                        : `text:${block.id}`;
+                    const item = items.find((item) => item.key === key)!;
+                    const heading = `${blockIndex + 1}. ${item?.label}`;
+                    const segmentIssues = issuesOf(key);
+                    const segmentPending = segmentIssues.filter(
+                      (issue) => !draft.resolved.includes(issue.id),
+                    ).length;
+                    const edited = modifiedKeys.has(key);
+                    const image =
+                      block.type === "image"
+                        ? working.images.find(
+                            (image) => image.id === block.imageId,
+                          )
+                        : null;
+                    const link =
+                      block.type !== "image" && block.href ? (
+                        <a
+                          className="segment-link"
+                          href={block.href}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          링크: {block.href}
+                        </a>
+                      ) : null;
+                    return (
+                      <div
+                        key={`${key}-${blockIndex}`}
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(key, node);
+                          else rowRefs.current.delete(key);
+                        }}
+                        className={`translation-row ${activeKey === key ? "is-active" : ""} ${segmentPending ? "has-issue" : ""}`}
                       >
-                        다음 확인 필요 ({pending.length})
-                      </button>
-                    )}
-                    <button
-                      disabled={!editable || busy || !pending.length}
-                      onClick={completeAllIssues}
-                    >
-                      전체 확인 완료
-                    </button>
-                    <button
-                      disabled={!draft.entities.length}
-                      onClick={() => setDialog("names")}
-                    >
-                      명칭 {draft.entities.length}개
-                    </button>
-                    <button
-                      aria-label="확인 필요 지침"
-                      onClick={() => setDialog("guidelines")}
-                    >
-                      지침
-                    </button>
-                  </div>
-                </header>
+                        {/* 왼쪽: 국문 원문 */}
+                        <section className="translation-segment">
+                          <div className="segment-heading">
+                            <span>{heading}</span>
+                          </div>
+                          {block.type === "image" ? (
+                            image && (
+                              <>
+                                <img
+                                  src={image.url}
+                                  alt={image.captionKo || "기사 이미지"}
+                                />
+                                <p className="segment-caption">
+                                  {image.captionKo || "캡션 없음"}
+                                </p>
+                              </>
+                            )
+                          ) : (
+                            <p
+                              className={
+                                block.type === "title" ? "segment-title" : ""
+                              }
+                            >
+                              {block.textKo}
+                            </p>
+                          )}
+                          {link}
+                        </section>
+                        {/* 중앙: 영문 번역 */}
+                        <section
+                          className={`translation-segment ${edited ? "is-edited" : ""}`}
+                        >
+                          <div className="segment-heading">
+                            <span>{heading}</span>
+                          </div>
+                          {block.type === "image" ? (
+                            image && (
+                              <>
+                                <img
+                                  src={image.url}
+                                  alt={image.captionEn || "기사 이미지"}
+                                />
+                                <p className="segment-caption">
+                                  {image.captionEn ||
+                                    (image.captionKo
+                                      ? "캡션 번역 전"
+                                      : "캡션 없음")}
+                                </p>
+                                {editable && (
+                                  <button
+                                    className="segment-edit-button"
+                                    disabled={busy}
+                                    onClick={() => openEditor(key)}
+                                  >
+                                    캡션 수정
+                                  </button>
+                                )}
+                              </>
+                            )
+                          ) : editable ? (
+                            <button
+                              className={`segment-text-button ${block.type === "title" ? "segment-title" : ""}`}
+                              disabled={busy}
+                              aria-label={`${item.label} 영문 수정`}
+                              onClick={() => openEditor(key)}
+                            >
+                              {block.textEn || "번역이 필요합니다"}
+                            </button>
+                          ) : (
+                            <p
+                              className={
+                                block.type === "title" ? "segment-title" : ""
+                              }
+                            >
+                              {block.textEn || "번역 전"}
+                            </p>
+                          )}
+                          {link}
+                        </section>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div
-                className="translation-rows"
-                style={{ fontSize: `${fontSize}px`, lineHeight }}
-              >
-                {working.contentBlocks.map((block, blockIndex) => {
-                  const key =
-                    block.type === "image"
-                      ? `image:${block.imageId}`
-                      : `text:${block.id}`;
-                  const item = items.find((item) => item.key === key)!;
-                  const heading = `${blockIndex + 1}. ${item?.label}`;
-                  const segmentIssues = issuesOf(key);
-                  const linkedIssues = issues.filter(
-                    (issue) => issue.key !== key && issue.keys?.includes(key),
-                  );
-                  const segmentPending = segmentIssues.filter(
-                    (issue) => !draft.resolved.includes(issue.id),
-                  ).length;
-                  const edited = modifiedKeys.has(key);
-                  const image =
-                    block.type === "image"
-                      ? working.images.find(
-                          (image) => image.id === block.imageId,
-                        )
-                      : null;
-                  const link =
-                    block.type !== "image" && block.href ? (
+              {busyLabel.includes("번역") && (
+                <div className="translation-overlay" role="status">
+                  <span className="loading-spinner" />
+                  <strong>{busyLabel}</strong>
+                  <p>제목·본문·이미지 캡션을 번역하고 있습니다.</p>
+                </div>
+              )}
+            </section>
+            <aside className="review-sidebar" aria-label="확인 필요 항목">
+              <header className="review-sidebar-heading">
+                <h2>확인 필요 항목</h2>
+                <div className="language-heading-tools">
+                  <span className="hint">
+                    확인 {issues.length - pending.length}/{issues.length}
+                  </span>
+                  {nextPendingKey && (
+                    <button
+                      className="issue-jump"
+                      onClick={() => jump(nextPendingKey)}
+                    >
+                      다음 확인 필요 ({pending.length})
+                    </button>
+                  )}
+                  <button
+                    disabled={!editable || busy || !pending.length}
+                    onClick={completeAllIssues}
+                  >
+                    전체 확인 완료
+                  </button>
+                  <button
+                    disabled={!draft.entities.length}
+                    onClick={() => setDialog("names")}
+                  >
+                    명칭 {draft.entities.length}개
+                  </button>
+                  <button
+                    aria-label="확인 필요 지침"
+                    onClick={() => setDialog("guidelines")}
+                  >
+                    지침
+                  </button>
+                </div>
+              </header>
+              <div className="review-sidebar-scroll">
+                <section
+                  className="review-metadata-card"
+                  aria-label="기사 분류 확인"
+                >
+                  <h3>기사 분류</h3>
+                  <p>{categoryLabels[article.category ?? "UNKNOWN"]}</p>
+                  {!categoryOpen && (
+                    <button
+                      disabled={
+                        busy ||
+                        ![
+                          "COLLECTED",
+                          "IN_REVIEW",
+                          "NEEDS_CONFIRMATION",
+                          "TRANSLATION_FAILED",
+                          "APPROVED",
+                          "UPLOAD_FAILED",
+                        ].includes(article.status)
+                      }
+                      onClick={() => openCategory()}
+                    >
+                      분류 확인·수정
+                    </button>
+                  )}
+                  {categoryOpen && (
+                    <div className="metadata-editor">
                       <a
-                        className="segment-link"
-                        href={block.href}
+                        href={article.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
                       >
-                        링크: {block.href}
+                        원문에서 분류 확인
                       </a>
-                    ) : null;
-                  return (
-                    <div
-                      key={`${key}-${blockIndex}`}
-                      ref={(node) => {
-                        if (node) rowRefs.current.set(key, node);
-                        else rowRefs.current.delete(key);
-                      }}
-                      className={`translation-row ${activeKey === key ? "is-active" : ""} ${segmentPending ? "has-issue" : ""}`}
-                    >
-                      {/* 왼쪽: 국문 원문 */}
-                      <section className="translation-segment">
-                        <div className="segment-heading">
-                          <span>{heading}</span>
-                        </div>
-                        {block.type === "image" ? (
-                          image && (
-                            <>
-                              <img
-                                src={image.url}
-                                alt={image.captionKo || "기사 이미지"}
-                              />
-                              <p className="segment-caption">
-                                {image.captionKo || "캡션 없음"}
-                              </p>
-                            </>
-                          )
-                        ) : (
-                          <p
-                            className={
-                              block.type === "title" ? "segment-title" : ""
-                            }
-                          >
-                            {block.textKo}
-                          </p>
-                        )}
-                        {link}
-                      </section>
-                      {/* 오른쪽: 영문 번역과 이 문단의 확인 필요 항목 */}
-                      <section
-                        className={`translation-segment ${edited ? "is-edited" : ""}`}
-                      >
-                        <div className="segment-heading">
-                          <span>{heading}</span>
-                          {segmentIssues.length > 0 && (
-                            <span
-                              className={
-                                segmentPending
-                                  ? "issue-pending"
-                                  : "check-complete"
-                              }
-                            >
-                              {segmentPending
-                                ? `확인 필요 ${segmentPending}`
-                                : "확인 완료"}
-                            </span>
-                          )}
-                        </div>
-                        {block.type === "image" ? (
-                          image && (
-                            <>
-                              <img
-                                src={image.url}
-                                alt={image.captionEn || "기사 이미지"}
-                              />
-                              <p className="segment-caption">
-                                {image.captionEn ||
-                                  (image.captionKo
-                                    ? "캡션 번역 전"
-                                    : "캡션 없음")}
-                              </p>
-                              {editable && (
-                                <button
-                                  className="segment-edit-button"
-                                  disabled={busy}
-                                  onClick={() => openEditor(key)}
-                                >
-                                  캡션 수정
-                                </button>
-                              )}
-                            </>
-                          )
-                        ) : editable ? (
-                          <button
-                            className={`segment-text-button ${block.type === "title" ? "segment-title" : ""}`}
-                            disabled={busy}
-                            aria-label={`${item.label} 영문 수정`}
-                            onClick={() => openEditor(key)}
-                          >
-                            {block.textEn || "번역이 필요합니다"}
-                          </button>
-                        ) : (
-                          <p
-                            className={
-                              block.type === "title" ? "segment-title" : ""
-                            }
-                          >
-                            {block.textEn || "번역 전"}
-                          </p>
-                        )}
-                        {link}
-                        {segmentIssues.length > 0 && (
-                          <ul className="segment-issues" aria-label="확인 필요">
-                            {segmentIssues.map((issue) => (
-                              <ReviewIssueCard
-                                key={issue.id}
-                                issue={issue}
-                                entity={draft.entities.find(
-                                  (entity) => entity.id === issue.entityId,
-                                )}
-                                done={draft.resolved.includes(issue.id)}
-                                disabled={!editable || busy}
-                                labelFor={labelFor}
-                                onToggle={(done) => toggleIssue(issue.id, done)}
-                                onJump={jump}
-                                onEdit={openEntityEditor}
-                              />
-                            ))}
-                          </ul>
-                        )}
-                        {linkedIssues.length > 0 && (
-                          <div className="linked-issues">
-                            {linkedIssues.map((issue) => (
-                              <button
-                                key={issue.id}
-                                onClick={() => jump(issue.key)}
-                              >
-                                {issue.source ?? "연결된 검토 항목"} · 최초
-                                위치: {labelFor(issue.key)}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </section>
+                      <label>
+                        기사 분류
+                        <select
+                          value={categoryValue}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setCategoryValue(
+                              event.target.value as ArticleCategory,
+                            )
+                          }
+                        >
+                          {knownCategories.map((value) => (
+                            <option key={value} value={value}>
+                              {categoryLabels[value]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="hint">
+                        원문의 분류를 확인해 지정하세요. 분류를 변경하면 승인이
+                        해제되며 다시 검사 완료해야 합니다.
+                      </p>
+                      {categoryError && (
+                        <ErrorNotice
+                          error={categoryError}
+                          context="review"
+                          onRefresh={() => {
+                            setCategoryOpen(false);
+                            void refreshCurrent();
+                          }}
+                        />
+                      )}
+                      <div className="dialog-actions">
+                        <button
+                          disabled={busy}
+                          onClick={() => setCategoryOpen(false)}
+                        >
+                          취소
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() => void saveCategory()}
+                        >
+                          분류 저장
+                        </button>
+                      </div>
                     </div>
-                  );
-                })}
+                  )}
+                </section>
+                <section
+                  className="review-metadata-card"
+                  aria-label="원문 게시일 확인"
+                >
+                  <h3>원문 게시일</h3>
+                  <p>
+                    {article.publishedAt
+                      ? new Intl.DateTimeFormat("ko-KR", {
+                          timeZone: "Asia/Seoul",
+                          dateStyle: "medium",
+                        }).format(new Date(article.publishedAt))
+                      : "확인 필요"}
+                  </p>
+                  {!sourceDateOpen && (
+                    <button
+                      disabled={
+                        busy ||
+                        ![
+                          "COLLECTED",
+                          "IN_REVIEW",
+                          "NEEDS_CONFIRMATION",
+                          "TRANSLATION_FAILED",
+                          "APPROVED",
+                          "UPLOAD_FAILED",
+                        ].includes(article.status)
+                      }
+                      onClick={() => setSourceDateOpen(true)}
+                    >
+                      게시일 확인·수정
+                    </button>
+                  )}
+                  {sourceDateOpen && (
+                    <SourceDateDialog
+                      inline
+                      key={article.id}
+                      article={article}
+                      onClose={() => setSourceDateOpen(false)}
+                      onSave={saveSourceDate}
+                      onRefresh={refreshCurrent}
+                    />
+                  )}
+                </section>
+                <ul className="segment-issues" aria-label="번역 확인 항목">
+                  {issues.map((issue) => (
+                    <ReviewIssueCard
+                      key={issue.id}
+                      issue={issue}
+                      entity={draft.entities.find(
+                        (entity) => entity.id === issue.entityId,
+                      )}
+                      done={draft.resolved.includes(issue.id)}
+                      disabled={!editable || busy}
+                      labelFor={labelFor}
+                      onToggle={(done) => toggleIssue(issue.id, done)}
+                      onJump={jump}
+                      onEdit={openEntityEditor}
+                    />
+                  ))}
+                </ul>
+                {!issues.length && (
+                  <p className="empty-state">
+                    번역 확인 항목이 없습니다. 원문과 번역을 대조해 주세요.
+                  </p>
+                )}
               </div>
-            </div>
-            {busyLabel.includes("번역") && (
-              <div className="translation-overlay" role="status">
-                <span className="loading-spinner" />
-                <strong>{busyLabel}</strong>
-                <p>제목·본문·이미지 캡션을 번역하고 있습니다.</p>
-              </div>
-            )}
-          </section>
+            </aside>
+          </div>
           <footer className="workspace-footer">
             <div className="footer-left">
               <button disabled={busy} onClick={() => setDialog("preview")}>
@@ -1287,7 +1344,7 @@ function TranslationWorkspace({
           )}
           <p className="hint">
             수정 내용은 임시저장 또는 검사 완료 시 서버에 저장됩니다. 확인 필요
-            항목은 문단 아래에서 확인 완료를 체크해 주세요.
+            항목은 우측 확인 필요 영역에서 확인 완료를 체크해 주세요.
           </p>
           {draft?.entities
             .filter((entity) =>
@@ -1564,64 +1621,6 @@ function TranslationWorkspace({
               onClick={retranslate}
             >
               {busy ? "번역 중…" : "번역 실행"}
-            </button>
-          </div>
-        </WorkspaceDialog>
-      )}
-      {sourceDateOpen && article && (
-        <SourceDateDialog
-          article={article}
-          onClose={() => setSourceDateOpen(false)}
-          onSave={saveSourceDate}
-          onRefresh={refreshCurrent}
-        />
-      )}
-      {categoryOpen && article && (
-        <WorkspaceDialog
-          title="원문 기사 분류 확인"
-          onClose={() => {
-            if (!busy) setCategoryOpen(false);
-          }}
-        >
-          <a href={article.sourceUrl} target="_blank" rel="noreferrer">
-            원문에서 분류 확인
-          </a>
-          <label>
-            기사 분류
-            <select
-              value={categoryValue}
-              disabled={busy}
-              onChange={(event) =>
-                setCategoryValue(event.target.value as ArticleCategory)
-              }
-            >
-              {knownCategories.map((value) => (
-                <option key={value} value={value}>
-                  {categoryLabels[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="hint">
-            원문의 분류를 확인해 지정하세요. 분류를 변경하면 승인이 해제되며
-            다시 검사 완료해야 합니다.
-          </p>
-          {categoryError && (
-            <ErrorNotice
-              error={categoryError}
-              context="review"
-              onRefresh={() => {
-                setCategoryOpen(false);
-                void refreshCurrent();
-              }}
-            />
-          )}
-          <div className="dialog-actions">
-            <button disabled={busy} onClick={() => setCategoryOpen(false)}>
-              취소
-            </button>
-            <button disabled={busy} onClick={() => void saveCategory()}>
-              분류 저장
             </button>
           </div>
         </WorkspaceDialog>

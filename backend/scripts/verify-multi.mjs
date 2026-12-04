@@ -332,6 +332,39 @@ try {
     'UPDATE "CollectionBatch" SET "state"=\'COMPLETED\',"owner"=NULL,"leaseUntil"=NULL WHERE "id"=$1',
     [peopleInput.requestId],
   );
+  const automaticInput = {
+    requestId: randomUUID(),
+    startDate: input.startDate,
+    endDate: input.endDate,
+    autoCollect: true,
+  };
+  const automaticCreated = await api(
+    'collection/batches',
+    'POST',
+    automaticInput,
+  );
+  assert.equal(automaticCreated.status, 202);
+  assert.deepEqual([...automaticCreated.body.categories].sort(), [
+    'NEWS',
+    'PEOPLE',
+    'RESEARCH',
+  ]);
+  const automatic = await wait(automaticInput.requestId, [
+    'COMPLETED',
+    'PARTIAL',
+  ]);
+  assert.equal(automatic.total, 6);
+  assert.equal(automatic.counts.DATABASE, 5);
+  assert.equal(automatic.counts.FAILED, 1);
+  assert.equal(
+    (
+      await api('collection/batches', 'POST', {
+        ...automaticInput,
+        autoCollect: false,
+      })
+    ).status,
+    409,
+  );
   const saved = (await api('collection/history?category=RESEARCH')).body;
   assert.equal(saved.items.length, 1);
   assert.equal(saved.items[0].article.category, 'RESEARCH');
@@ -363,6 +396,7 @@ try {
         'partial failure and failed-only retry',
         'cancellation and expired worker recovery',
         'category filters and versioned correction',
+        'all-category automatic collection without the READY selection step',
       ],
     }),
   );

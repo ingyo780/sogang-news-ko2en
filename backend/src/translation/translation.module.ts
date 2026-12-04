@@ -10,5 +10,6 @@ import { TranslationConfigController } from './translation-config.controller.js'
   imports: [ArticlesModule, PrismaModule],
   controllers: [TranslationController, TranslationConfigController],
   providers: [TranslationService, LlmClient],
+  exports: [TranslationService],
 })
 export class TranslationModule {}

@@ -221,21 +221,11 @@ export default function CollectionHistoryDialog({
           더 보기
         </button>
       )}
-      {choices.length + existingIds.length > 100 && (
-        <p className="error">
-          작업 목록은 최대 100건입니다. 선택을 줄이거나 현재 작업 목록에서
-          기사를 제외하세요.
-        </p>
-      )}
       <div className="dialog-actions">
         <button onClick={onClose}>닫기</button>
         <button
           className="primary-button"
-          disabled={
-            !choices.length ||
-            loading ||
-            choices.length + existingIds.length > 100
-          }
+          disabled={!choices.length || loading}
           onClick={() => onAdd(choices)}
         >
           작업 목록에 추가 ({choices.length}건)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { collectArticle, getArticle, summarizeArticle } from "../api/articles";
 import CollectionHistoryDialog from "../components/CollectionHistoryDialog";
@@ -13,6 +13,7 @@ import { filterCategory } from "../utils/articleCategory";
 import type { CategoryFilter } from "../utils/articleCategory";
 import type { CollectedArticle } from "../types";
 import { normalizeArticleUrl } from "../utils/articleUrl";
+import { mapConcurrent } from "../utils/translationSelection";
 
 function MainPage() {
   const [mode, setMode] = useState<"url" | "period">(() => {
@@ -68,40 +69,39 @@ function MainPage() {
         active = false;
       };
     }
-    Promise.allSettled(workspace.ids.map((id) => getArticle(id))).then(
-      (results) => {
-        if (!active) return;
-        const loaded: Record<string, CollectedArticle> = {};
-        const missing: string[] = [];
-        let failure: ApiError | null = null;
-        results.forEach((result, index) => {
-          const id = workspace.ids[index];
-          if (result.status === "fulfilled")
-            loaded[id] = {
-              ...summarizeArticle(result.value),
-              collectionOrigin: workspace.origins[id] ?? "database",
-            };
-          else if (asApiError(result.reason).status === 404) missing.push(id);
-          else failure = asApiError(result.reason);
-        });
-        setRecords((old) => ({ ...old, ...loaded }));
-        if (missing.length)
-          setWorkspace((old) => ({
-            ...old,
-            ids: old.ids.filter((id) => !missing.includes(id)),
-            selectedIds: old.selectedIds.filter((id) => !missing.includes(id)),
-          }));
-        setError(failure);
-        if (failure) setErrorContext("history");
-        setRestoring(false);
-      },
-    );
+    mapConcurrent(workspace.ids, getArticle).then((results) => {
+      if (!active) return;
+      const loaded: Record<string, CollectedArticle> = {};
+      const missing: string[] = [];
+      let failure: ApiError | null = null;
+      results.forEach((result, index) => {
+        const id = workspace.ids[index];
+        if (result.status === "fulfilled")
+          loaded[id] = {
+            ...summarizeArticle(result.value),
+            collectionOrigin: workspace.origins[id] ?? "database",
+          };
+        else if (asApiError(result.reason).status === 404) missing.push(id);
+        else failure = asApiError(result.reason);
+      });
+      setRecords((old) => ({ ...old, ...loaded }));
+      if (missing.length)
+        setWorkspace((old) => ({
+          ...old,
+          ids: old.ids.filter((id) => !missing.includes(id)),
+          selectedIds: old.selectedIds.filter((id) => !missing.includes(id)),
+        }));
+      setError(failure);
+      if (failure) setErrorContext("history");
+      setRestoring(false);
+    });
     return () => {
       active = false;
     };
   }, [workspace.ids, workspace.origins, restoreTick]);
 
-  function addToWorkspace(values: CollectedArticle[]) {
+  const addToWorkspace = useCallback((values: CollectedArticle[]) => {
+    if (!values.length) return;
     setRecords((old) => ({
       ...old,
       ...Object.fromEntries(values.map((article) => [article.id, article])),
@@ -109,6 +109,12 @@ function MainPage() {
     setWorkspace((old) => ({
       ...old,
       ids: [...new Set([...old.ids, ...values.map((article) => article.id)])],
+      selectedIds: [
+        ...new Set([
+          ...old.selectedIds,
+          ...values.map((article) => article.id),
+        ]),
+      ],
       origins: {
         ...old.origins,
         ...Object.fromEntries(
@@ -116,7 +122,7 @@ function MainPage() {
         ),
       },
     }));
-  }
+  }, []);
 
   async function handleCollect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -139,15 +145,6 @@ function MainPage() {
       setHighlightedId(existing.id);
       setNotice("이미 작업 목록에 있는 기사입니다. 해당 행을 표시했습니다.");
     }
-    if (!existing && workspace.ids.length >= 100) {
-      setError(
-        new ApiError(
-          "WORKSPACE_LIMIT",
-          "작업 목록은 최대 100건입니다. 사용하지 않는 기사를 목록에서 제외한 뒤 추가하세요.",
-        ),
-      );
-      return;
-    }
     collecting.current = true;
     setLoading(true);
     try {
@@ -157,7 +154,7 @@ function MainPage() {
       setNotice(
         article.collectionOrigin === "database"
           ? "이미 추출된 기사입니다. DB에 저장된 기사와 현재 작업 상태를 불러왔습니다."
-          : "새 기사를 추출해 저장했습니다. 번역할 기사를 선택해 주세요.",
+          : "새 기사를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다.",
       );
     } catch (error) {
       setError(asApiError(error));
@@ -182,12 +179,16 @@ function MainPage() {
     const article = articles.find((article) => article.sourceUrl === sourceUrl);
     return article ? [article] : [];
   });
+  const refreshWorkspace = useCallback(
+    () => setRestoreTick((value) => value + 1),
+    [],
+  );
 
   return (
     <main>
       <h1>기사 수집 및 번역 준비</h1>
       <p className="page-description">
-        기사를 가져온 후 번역할 기사를 선택해 주세요.
+        URL 또는 기간으로 기사를 수집하면 작업 목록에 자동으로 추가됩니다.
       </p>
       <div className="workspace">
         <section className="panel" aria-labelledby="collection-heading">
@@ -234,10 +235,7 @@ function MainPage() {
               </button>
             </form>
           ) : (
-            <PeriodCollectionPanel
-              existingIds={workspace.ids}
-              onAdd={addToWorkspace}
-            />
+            <PeriodCollectionPanel onAdd={addToWorkspace} />
           )}
           <div className="feedback" role="status" aria-live="polite">
             {loading ? "기사를 가져오고 있습니다. 잠시 기다려 주세요." : notice}
@@ -317,6 +315,7 @@ function MainPage() {
         </section>
         <TranslationPanel
           targets={targets}
+          onAutomaticComplete={refreshWorkspace}
           onRemove={(sourceUrl) =>
             setWorkspace((old) => ({
               ...old,

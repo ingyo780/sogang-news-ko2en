@@ -363,7 +363,9 @@ export default function PublicationsPage() {
                 </h2>
                 <p className="preserve-lines">{article.titleEn}</p>
                 <p className="hint">
-                  검증 완료: {formatDate(article.reviewedAt)}
+                  {job?.reviewMode === "SKIPPED"
+                    ? "검증 미실시 · 자동 게시"
+                    : `검증 완료: ${formatDate(article.reviewedAt)}`}
                   {` · 원문 게시일: ${formatDate(article.publishedAt)}`}
                 </p>
                 {job && (

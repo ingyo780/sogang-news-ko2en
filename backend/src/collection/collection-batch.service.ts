@@ -20,6 +20,7 @@ import {
   sourceListUrl,
 } from './source-list.js';
 import type { KnownCategory } from '../articles/article-category.js';
+import { articleCategories } from '../articles/article-category.js';
 import type {
   CreateCollectionBatchDto,
   ListCollectionItemsDto,
@@ -89,7 +90,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
   }
   async create(input: CreateCollectionBatchDto) {
     collectionRange(input.startDate, input.endDate);
-    const categories = [...input.categories].sort();
+    const categories = [...(input.categories ?? articleCategories)].sort();
     try {
       await this.prisma.collectionBatch.create({
         data: {
@@ -97,6 +98,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
           startDate: input.startDate,
           endDate: input.endDate,
           categories,
+          autoCollect: input.autoCollect ?? false,
         },
       });
     } catch (error) {
@@ -111,7 +113,8 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
       if (
         old.startDate !== input.startDate ||
         old.endDate !== input.endDate ||
-        old.categories.join() !== categories.join()
+        old.categories.join() !== categories.join() ||
+        old.autoCollect !== (input.autoCollect ?? false)
       )
         throw new ConflictException({
           code: 'COLLECTION_REQUEST_CHANGED',
@@ -160,6 +163,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
       startDate: batch.startDate,
       endDate: batch.endDate,
       categories: batch.categories,
+      autoCollect: batch.autoCollect,
       state: batch.state,
       cancelRequested: batch.cancelRequested,
       discoveryComplete: batch.discoveryComplete,
@@ -411,7 +415,9 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
           state: current.cancelRequested
             ? 'CANCELLED'
             : done
-              ? 'READY'
+              ? current.autoCollect
+                ? 'COLLECTING'
+                : 'READY'
               : 'DISCOVERING',
         },
       });

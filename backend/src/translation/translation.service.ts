@@ -13,6 +13,11 @@ import {
 } from '../review/review-metadata.js';
 import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
 import { matchingOrgUnits } from '../review/entity-operations.js';
+import {
+  organizationGlossary,
+  officialOrganization,
+} from './organization-names.js';
+import { consistentTranslationNames } from './consistent-names.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -28,14 +33,7 @@ const CAPTION_PREFIX = 'image:';
 
 // 기사에 실제로 나오는 부서만 직제기구표에서 고른다
 function pickOrgUnits(texts: string[]): GlossaryEntry[] {
-  const found = new Set(
-    texts.flatMap((text) =>
-      matchingOrgUnits(text, ORG_UNITS).map((unit) => unit.ko),
-    ),
-  );
-  return ORG_UNITS.filter((unit) => found.has(unit.ko)).map((unit) => ({
-    ...unit,
-  }));
+  return organizationGlossary(texts);
 }
 
 // 영문은 대소문자, 띄어쓰기, 굽은 따옴표 차이를 무시하고 비교한다
@@ -115,24 +113,52 @@ export class TranslationService {
     const glossary = pickOrgUnits(items.map((item) => item.textKo));
     for (const entity of article.reviewEntities ?? []) {
       if (!entity.confirmed || !entity.canonicalEn) continue;
+      if (entity.kind !== 'organization' && officialOrganization(entity.source))
+        continue;
       if (
         (article.reviewEntities ?? []).filter(
-          (other) => other.source === entity.source,
+          (other) =>
+            other.kind === entity.kind && other.source === entity.source,
         ).length > 1
       )
         continue;
-      const existing = glossary.find((entry) => entry.ko === entity.source);
+      const canonicalKo =
+        entity.kind === 'organization'
+          ? (officialOrganization(entity.source)?.ko ?? entity.source)
+          : entity.source;
+      const existing = glossary.find((entry) => entry.ko === canonicalKo);
       if (existing) existing.en = entity.canonicalEn;
       else glossary.push({ ko: entity.source, en: entity.canonicalEn });
+      if (
+        canonicalKo !== entity.source &&
+        !glossary.some((entry) => entry.ko === entity.source)
+      )
+        glossary.push({ ko: entity.source, en: entity.canonicalEn });
+      if (
+        canonicalKo !== entity.source &&
+        !glossary.some((entry) => entry.ko === canonicalKo)
+      )
+        glossary.push({ ko: canonicalKo, en: entity.canonicalEn });
+      if (entity.kind === 'organization')
+        for (const entry of glossary) {
+          if (officialOrganization(entry.ko)?.ko === canonicalKo)
+            entry.en = entity.canonicalEn;
+        }
     }
     this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
 
     // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
     try {
-      const result = await this.llm.translate(
+      const rawResult = await this.llm.translate(
         items,
         glossary,
         input.instructions?.trim() ?? '',
+        article.reviewEntities ?? [],
+      );
+      const result = consistentTranslationNames(
+        rawResult,
+        items,
+        glossary,
         article.reviewEntities ?? [],
       );
       const translated = new Map(result.map((item) => [item.id, item.textEn]));

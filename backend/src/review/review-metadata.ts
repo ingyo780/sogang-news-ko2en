@@ -21,6 +21,7 @@ import {
   isGeneratedOrgUnitIssue,
 } from './entity-operations.js';
 import type { ReviewSegment } from './entity-operations.js';
+import { officialOrganization } from '../translation/organization-names.js';
 
 export function articleSegments(
   article: Pick<ArticleResponse, 'contentBlocks' | 'images'>,
@@ -88,6 +89,7 @@ function normalizeReviewLocations(
   original = original.flatMap((entity) => {
     const automatic =
       entity.identity.startsWith('official:') ||
+      !!entity.officialSource ||
       issues.some(
         (issue) =>
           issue.entityId === entity.id && isGeneratedOrgUnitIssue(issue),
@@ -362,6 +364,7 @@ export function buildTranslationReview(
   const keyOf = (id: string) => (id.startsWith('image:') ? id : `text:${id}`);
   for (const item of result) {
     for (const mention of item.entities ?? []) {
+      const source = mention.canonicalSource ?? mention.source;
       let entity = entities.find(
         (entry) => entry.identity === mention.entityKey,
       );
@@ -369,7 +372,10 @@ export function buildTranslationReview(
         const sameSource = previousEntities.filter(
           (entry) =>
             entry.kind === mention.kind &&
-            normalizeSource(entry.source) === normalizeSource(mention.source),
+            (normalizeSource(entry.source) === normalizeSource(source) ||
+              (mention.kind === 'organization' &&
+                !!mention.canonicalSource &&
+                officialOrganization(entry.source)?.ko === source)),
         );
         const ambiguous =
           new Set(
@@ -378,8 +384,9 @@ export function buildTranslationReview(
                 .filter(
                   (candidate) =>
                     candidate.kind === mention.kind &&
-                    normalizeSource(candidate.source) ===
-                      normalizeSource(mention.source),
+                    normalizeSource(
+                      candidate.canonicalSource ?? candidate.source,
+                    ) === normalizeSource(source),
                 )
                 .map((candidate) => candidate.entityKey),
             ),
@@ -389,19 +396,25 @@ export function buildTranslationReview(
             (entry) => entry.identity === mention.entityKey,
           ) ??
           (!ambiguous && sameSource.length === 1 ? sameSource[0] : undefined);
-        const official = glossary.find(
-          (entry) =>
-            normalizeSource(entry.ko) === normalizeSource(mention.source),
-        );
+        const official =
+          mention.canonicalSource === null
+            ? undefined
+            : glossary.find(
+                (entry) =>
+                  normalizeSource(entry.ko) === normalizeSource(source),
+              );
         entity = {
           id: old?.id ?? randomUUID(),
           identity: mention.entityKey,
           kind: mention.kind,
-          source: mention.source,
+          source,
           canonicalEn: old?.confirmed
             ? old.canonicalEn
             : (official?.en ?? null),
           confirmed: !!old?.confirmed || !!official,
+          ...(mention.canonicalSource
+            ? { officialSource: mention.canonicalSource }
+            : {}),
           occurrences: [],
         };
         entities.push(entity);

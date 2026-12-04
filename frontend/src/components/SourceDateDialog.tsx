@@ -9,11 +9,13 @@ export default function SourceDateDialog({
   onSave,
   onClose,
   onRefresh,
+  inline = false,
 }: {
   article: Article;
   onSave: (date: string) => Promise<void>;
   onClose: () => void;
   onRefresh: () => void;
+  inline?: boolean;
 }) {
   const [value, setValue] = useState(
     article.publishedAt
@@ -27,13 +29,8 @@ export default function SourceDateDialog({
     new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 19),
   );
   const [error, setError] = useState<ApiError | null>(null);
-  return (
-    <WorkspaceDialog
-      title="한국어 원문 게시일 확인"
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-    >
+  const fields = (
+    <>
       <p>
         <a href={article.sourceUrl} target="_blank" rel="noreferrer">
           원문 기사에서 게시일 확인
@@ -85,6 +82,18 @@ export default function SourceDateDialog({
           {busy ? "저장 중…" : "원문 게시일 저장"}
         </button>
       </div>
+    </>
+  );
+  return inline ? (
+    <div className="metadata-editor">{fields}</div>
+  ) : (
+    <WorkspaceDialog
+      title="한국어 원문 게시일 확인"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      {fields}
     </WorkspaceDialog>
   );
 }

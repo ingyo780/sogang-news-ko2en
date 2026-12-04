@@ -27,6 +27,7 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "verify:publication": "npm run build && node scripts/verify-publication.mjs",
     "verify:multi": "npm run build && node scripts/verify-multi.mjs",
+    "verify:automatic": "npm run build && node scripts/verify-automatic.mjs",
     "verify:translation:live": "node scripts/verify-translation.mjs"
   },
   "dependencies": {

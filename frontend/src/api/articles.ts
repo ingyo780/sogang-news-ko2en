@@ -129,7 +129,8 @@ export interface BatchInput {
   requestId: string;
   startDate: string;
   endDate: string;
-  categories: ArticleCategory[];
+  categories?: ArticleCategory[];
+  autoCollect?: boolean;
 }
 export function getCollectionBatches(): Promise<CollectionBatchSummary[]> {
   return request("/api/collection/batches");
@@ -148,8 +149,20 @@ export function getCollectionBatch(
   after?: string,
 ): Promise<CollectionBatch> {
   return request(
-    `/api/collection/batches/${encodeURIComponent(id)}?${new URLSearchParams({ limit: "30", ...(after ? { after } : {}) })}`,
+    `/api/collection/batches/${encodeURIComponent(id)}?${new URLSearchParams({ limit: "100", ...(after ? { after } : {}) })}`,
   );
+}
+export async function completeCollectionResults(
+  first: CollectionBatch,
+): Promise<CollectionBatch> {
+  const items = [...first.items];
+  let cursor = first.nextCursor;
+  while (cursor) {
+    const page = await getCollectionBatch(first.id, cursor);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  }
+  return { ...first, items, nextCursor: null };
 }
 export function controlCollectionBatch(
   id: string,
@@ -262,4 +275,20 @@ export function reconcilePublication(id: string): Promise<Publication> {
     `/api/articles/${encodeURIComponent(id)}/publication/reconcile`,
     { method: "POST" },
   );
+}
+
+export function createAutomaticPublication(input: {
+  requestId: string;
+  articleIds: string[];
+}): Promise<import("../types").AutomaticPublicationBatch> {
+  return request("/api/automatic-publications", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+export function getAutomaticPublication(
+  id: string,
+): Promise<import("../types").AutomaticPublicationBatch> {
+  return request(`/api/automatic-publications/${encodeURIComponent(id)}`);
 }
