@@ -62,7 +62,16 @@ console.log(
 const translated = await api(`articles/${article.id}/translate`, {
   method: 'POST',
 });
-assert.equal(translated.status, 'IN_REVIEW');
+// 확인 필요 항목이 있으면 NEEDS_CONFIRMATION, 없으면 IN_REVIEW
+assert.equal(
+  translated.status,
+  translated.reviewIssues.length ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
+);
+assert.ok(
+  translated.reviewIssues.every(
+    (issue) => !issue.resolved && /^(text|image):/.test(issue.key),
+  ),
+);
 assert.deepEqual(
   translated.contentBlocks.map(({ type, id, imageId, textKo }) => ({
     type,

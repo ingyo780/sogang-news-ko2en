@@ -36,7 +36,11 @@ export class ReviewService {
           '기사 내용이 변경되었습니다. 최신 결과를 불러와 다시 검증해 주세요.',
       });
     }
-    if (!['IN_REVIEW', 'TRANSLATION_FAILED'].includes(article.status)) {
+    if (
+      !['IN_REVIEW', 'NEEDS_CONFIRMATION', 'TRANSLATION_FAILED'].includes(
+        article.status,
+      )
+    ) {
       throw new ConflictException({
         code: 'ARTICLE_NOT_REVIEWABLE',
         message: '검증 대기 기사만 수정·승인할 수 있습니다.',
@@ -115,10 +119,24 @@ export class ReviewService {
       (approve
         ? allChecks
         : article.reviewChecks.filter((key) => !changedKeys.has(key)));
-    if (approve && allChecks.some((key) => !reviewChecks.includes(key)))
+    // 확인 필요 항목: 보낸 ID 목록을 '확인 완료'로 저장한다. 목록을 안 보내면 저장된 상태 유지
+    const issueIds = new Set(article.reviewIssues.map((issue) => issue.id));
+    if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId)))
+      throw new BadRequestException({
+        code: 'REVIEW_ISSUE_INVALID',
+        message: '현재 기사에 없는 확인 필요 항목입니다.',
+      });
+    const reviewIssues = article.reviewIssues.map((issue) => ({
+      ...issue,
+      resolved: input.resolvedIssues
+        ? input.resolvedIssues.includes(issue.id)
+        : issue.resolved,
+    }));
+    const unresolved = reviewIssues.filter((issue) => !issue.resolved).length;
+    if (approve && unresolved)
       throw new ConflictException({
-        code: 'REVIEW_INCOMPLETE',
-        message: '우측 확인 항목을 모두 확인한 뒤 검사 완료해 주세요.',
+        code: 'REVIEW_ISSUES_UNRESOLVED',
+        message: `확인 필요 항목 ${unresolved}개를 모두 확인한 뒤 검사 완료해 주세요.`,
       });
     if (approve)
       publicationSnapshot({
@@ -141,11 +159,16 @@ export class ReviewService {
         },
         data: {
           contentBlocks,
-          status: approve ? 'APPROVED' : 'IN_REVIEW',
+          status: approve
+            ? 'APPROVED'
+            : unresolved
+              ? 'NEEDS_CONFIRMATION'
+              : 'IN_REVIEW',
           contentVersion: version,
           reviewedVersion: approve ? version : null,
           reviewedAt: approve ? reviewedAt : null,
           reviewChecks,
+          reviewIssues,
           updatedAt: new Date(
             Math.max(Date.now(), new Date(article.updatedAt).getTime() + 1),
           ),

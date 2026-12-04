@@ -35,11 +35,14 @@
   "expectedUpdatedAt": "2026-12-03T12:00:00.000Z",
   "blocks": [{ "id": "paragraph-id", "textEn": "Edited paragraph." }],
   "captions": [{ "imageId": "image-id", "captionEn": "Edited caption." }],
-  "reviewChecks": ["text:paragraph-id", "image:image-id"]
+  "reviewChecks": ["text:paragraph-id", "image:image-id"],
+  "resolvedIssues": ["확인 필요 항목 UUID"]
 }
 ```
 
-수정이 없으면 `blocks`와 `captions`를 생략합니다. 통합 화면은 확인한 텍스트를 `text:블록ID`, 이미지·캡션을 `image:이미지ID` 형태의 `reviewChecks`로 전송합니다. 임시저장은 일부 확인만 해도 가능하며 승인은 전체 항목이 필요합니다. 단순 승인 API의 기존 사용 방식(`expectedUpdatedAt`만 전송)은 전체 항목에 대한 승인 의사로 처리합니다. 기존 블록·이미지 ID에 대응하는 영문 문구만 수정할 수 있으며 번역이 누락된 제목·문단·원문이 있는 캡션은 승인할 수 없습니다. 오래된 화면이나 이미 처리 중인 기사에 대한 저장·승인은 `409`로 거절합니다. 기사 응답의 `contentVersion`, `reviewedVersion`, `reviewedAt`에 승인 버전과 시각을 기록하며 승인 후 편집·재번역은 차단합니다.
+수정이 없으면 `blocks`와 `captions`를 생략합니다. 통합 화면은 확인한 텍스트를 `text:블록ID`, 이미지·캡션을 `image:이미지ID` 형태의 `reviewChecks`로 전송합니다. `reviewChecks`는 저장만 하며 승인 조건이 아닙니다.
+
+번역 때 저장된 확인 필요 항목(`reviewIssues`)은 `resolvedIssues`에 확인 완료한 항목 ID **전체**를 보내 저장합니다. 생략하면 저장된 상태를 유지합니다. 다른 기사의 항목 ID는 `400 REVIEW_ISSUE_INVALID`로 거절합니다. 확인 필요 항목이 하나라도 남아 있으면 승인과 게시를 `409 REVIEW_ISSUES_UNRESOLVED`로 거절합니다. 임시저장 후 상태는 남은 항목이 있으면 `NEEDS_CONFIRMATION`, 없으면 `IN_REVIEW`입니다. 단순 승인 API(`expectedUpdatedAt`만 전송)는 남은 확인 필요 항목이 없을 때만 승인됩니다. 기존 블록·이미지 ID에 대응하는 영문 문구만 수정할 수 있으며 번역이 누락된 제목·문단·원문이 있는 캡션은 승인할 수 없습니다. 오래된 화면이나 이미 처리 중인 기사에 대한 저장·승인은 `409`로 거절합니다. 기사 응답의 `contentVersion`, `reviewedVersion`, `reviewedAt`에 승인 버전과 시각을 기록하며 승인 후 편집·재번역은 차단합니다.
 
 재번역 요청은 `{ "instructions": "Use short sentences.", "expectedUpdatedAt": "..." }`입니다. 지침은 최대 4,000자이며 성공한 번역의 `translationInstructions`에 기록합니다. 기존 무본문 최초 번역 요청도 지원합니다.
 

@@ -79,13 +79,85 @@ describe('article review', () => {
       prisma.article.updateMany.mock.calls[0][0].data.reviewChecks,
     ).toEqual(['text:title', 'image:photo']);
   });
-  it('does not approve an explicitly incomplete checklist', async () => {
+  it('no longer requires every block to be checked before approval', async () => {
     const { service, article, prisma, input } = setup();
     input.reviewChecks = ['text:title'];
-    await expect(service.approve(article.id, input)).rejects.toMatchObject({
-      response: { code: 'REVIEW_INCOMPLETE' },
+    await service.approve(article.id, input);
+    expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+      'APPROVED',
+    );
+  });
+  describe('review issues', () => {
+    const first = '22222222-2222-4222-8222-222222222222';
+    const second = '33333333-3333-4333-8333-333333333333';
+    function withIssues() {
+      const context = setup();
+      context.article.status = 'NEEDS_CONFIRMATION';
+      context.article.reviewIssues = [
+        { id: first, key: 'text:title', reason: '이름 확인', resolved: false },
+        {
+          id: second,
+          key: 'image:photo',
+          reason: '직위 확인',
+          resolved: false,
+        },
+      ];
+      return context;
+    }
+    it('saves resolved issues and stays NEEDS_CONFIRMATION while some remain', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first];
+      await service.saveDraft(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0]).toMatchObject({
+        where: { status: 'NEEDS_CONFIRMATION' },
+        data: {
+          status: 'NEEDS_CONFIRMATION',
+          reviewIssues: [
+            { id: first, resolved: true },
+            { id: second, resolved: false },
+          ],
+        },
+      });
     });
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    it('returns to IN_REVIEW when every issue is resolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first, second];
+      await service.saveDraft(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+        'IN_REVIEW',
+      );
+    });
+    it('keeps the stored state when resolvedIssues is omitted', async () => {
+      const { service, article, prisma, input } = withIssues();
+      article.reviewIssues[0].resolved = true;
+      await service.saveDraft(article.id, input);
+      expect(
+        prisma.article.updateMany.mock.calls[0][0].data.reviewIssues,
+      ).toMatchObject([{ resolved: true }, { resolved: false }]);
+    });
+    it('does not approve while an issue is unresolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first];
+      await expect(service.approve(article.id, input)).rejects.toMatchObject({
+        response: { code: 'REVIEW_ISSUES_UNRESOLVED' },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+    it('approves once every issue is resolved', async () => {
+      const { service, article, prisma, input } = withIssues();
+      input.resolvedIssues = [first, second];
+      await service.approve(article.id, input);
+      expect(prisma.article.updateMany.mock.calls[0][0].data.status).toBe(
+        'APPROVED',
+      );
+    });
+    it('rejects issue IDs that belong to a different article', async () => {
+      const { service, article, input } = withIssues();
+      input.resolvedIssues = ['44444444-4444-4444-8444-444444444444'];
+      await expect(service.saveDraft(article.id, input)).rejects.toMatchObject({
+        response: { code: 'REVIEW_ISSUE_INVALID' },
+      });
+    });
   });
   it('does not save checklist IDs belonging to a different article', async () => {
     const { service, article, input } = setup();
@@ -232,6 +304,8 @@ describe('article review', () => {
       ],
     },
     { captions: [{ imageId: 'photo', captionEn: null }] },
+    { resolvedIssues: ['not-an-issue-id'] },
+    { resolvedIssues: 'all' },
   ])('validates malformed approval payload %j', async (payload) => {
     const value = plainToInstance(ApproveArticleDto, {
       expectedUpdatedAt: '2026-12-01T00:00:00Z',

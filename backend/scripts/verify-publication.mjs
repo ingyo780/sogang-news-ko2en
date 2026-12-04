@@ -379,15 +379,47 @@ try {
     409,
   );
   current = savedDraft.body;
+  // 확인 필요 항목이 남아 있으면 승인할 수 없고, 확인 완료로 저장하면 검증 대기로 돌아간다
+  const issueId = randomUUID();
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'NEEDS_CONFIRMATION\', "reviewIssues"=$2 WHERE "id"=$1',
+    [
+      articleId,
+      JSON.stringify([
+        {
+          id: issueId,
+          key: 'text:body',
+          reason: '검증용 확인 필요 항목',
+          resolved: false,
+        },
+      ]),
+    ],
+  );
   assert.equal(
     (
       await api(`${articleId}/approve`, 'POST', {
         expectedUpdatedAt: current.updatedAt,
-        reviewChecks: [],
       })
     ).body.code,
-    'REVIEW_INCOMPLETE',
+    'REVIEW_ISSUES_UNRESOLVED',
   );
+  assert.equal(
+    (
+      await api(`${articleId}/draft`, 'POST', {
+        expectedUpdatedAt: current.updatedAt,
+        resolvedIssues: [randomUUID()],
+      })
+    ).body.code,
+    'REVIEW_ISSUE_INVALID',
+  );
+  const resolvedDraft = await api(`${articleId}/draft`, 'POST', {
+    expectedUpdatedAt: current.updatedAt,
+    resolvedIssues: [issueId],
+  });
+  assert.equal(resolvedDraft.status, 200);
+  assert.equal(resolvedDraft.body.status, 'IN_REVIEW');
+  assert.equal(resolvedDraft.body.reviewIssues[0].resolved, true);
+  current = resolvedDraft.body;
   assert.equal(
     (
       await api(`${articleId}/draft`, 'POST', {
@@ -399,7 +431,7 @@ try {
   );
   assert.equal((await api(`${articleId}/publish`, 'POST')).status, 409);
   pass(
-    'draft edits and partial checklist persist without approval; stale drafts and incomplete approval are rejected',
+    'draft edits and partial checklist persist without approval; stale drafts and approval with unresolved review issues are rejected; resolving them returns to IN_REVIEW',
   );
   // A direct approval and an approval with edits both use the public endpoint.
   await connection.query(

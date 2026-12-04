@@ -35,7 +35,9 @@ type Editor = {
   required: boolean;
 };
 const canReview = (article: Article) =>
-  ["IN_REVIEW", "TRANSLATION_FAILED"].includes(article.status);
+  ["IN_REVIEW", "NEEDS_CONFIRMATION", "TRANSLATION_FAILED"].includes(
+    article.status,
+  );
 const canTranslate = (article: Article) =>
   [
     "COLLECTED",
@@ -125,6 +127,7 @@ function TranslationWorkspace({
             ? Promise.resolve(ids)
             : Promise.all([
                 getArticles("IN_REVIEW"),
+                getArticles("NEEDS_CONFIRMATION"),
                 getArticles("TRANSLATION_FAILED"),
                 getArticles("TRANSLATING"),
               ]).then((groups) =>

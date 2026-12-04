@@ -107,7 +107,7 @@ describe('article translation lifecycle', () => {
     );
     expect(prisma.article.updateMany.mock.calls[1][0]).toMatchObject({
       where: { status: 'TRANSLATING' },
-      data: { status: 'IN_REVIEW' },
+      data: { status: 'NEEDS_CONFIRMATION' },
     });
     expect(
       prisma.article.updateMany.mock.calls[1][0].data.contentBlocks[1],
@@ -197,9 +197,10 @@ describe('article translation lifecycle', () => {
       },
     ]);
     await service.translateArticle(article.id);
-    expect(
-      prisma.article.updateMany.mock.calls[1][0].data.reviewIssues,
-    ).toEqual([]);
+    expect(prisma.article.updateMany.mock.calls[1][0].data).toMatchObject({
+      reviewIssues: [],
+      status: 'IN_REVIEW', // 확인 필요가 없으면 바로 검증 대기
+    });
   });
   it('does not call the model when the article is already translating or approved', async () => {
     const { service, article, prisma, llm } = setup();
@@ -221,7 +222,7 @@ describe('article translation lifecycle', () => {
       reviewedVersion: null,
       reviewedAt: null,
       translationInstructions: 'Use short sentences.',
-      status: 'IN_REVIEW',
+      status: 'NEEDS_CONFIRMATION',
       reviewChecks: [],
     });
   });

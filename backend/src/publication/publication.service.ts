@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Publication, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { toReviewIssues } from '../articles/validation/review-issues.validator.js';
 import {
   publicationSnapshot,
   renderPublication,
@@ -139,6 +140,12 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
         message: '검토·승인이 완료된 기사만 게시할 수 있습니다.',
       });
     }
+    // 승인할 때도 막지만, 게시 요청에서도 확인 필요 항목이 남았는지 한 번 더 본다
+    if (toReviewIssues(article.reviewIssues).some((issue) => !issue.resolved))
+      throw new ConflictException({
+        code: 'REVIEW_ISSUES_UNRESOLVED',
+        message: '확인 필요 항목을 모두 확인한 뒤 게시해 주세요.',
+      });
     const snapshot = publicationSnapshot(article);
     if (
       !article.reviewedAt ||

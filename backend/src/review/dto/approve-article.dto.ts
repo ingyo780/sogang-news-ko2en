@@ -5,6 +5,7 @@ import {
   IsArray,
   IsDateString,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   ValidateNested,
@@ -40,6 +41,14 @@ export class ApproveArticleDto {
   @IsString({ each: true })
   @MaxLength(110, { each: true })
   reviewChecks?: string[];
+
+  // 담당자가 확인 완료한 확인 필요 항목 ID 전체 목록. 생략하면 저장된 상태를 유지한다
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  resolvedIssues?: string[];
 
   @IsDateString({ strict: true })
   @Matches(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u)

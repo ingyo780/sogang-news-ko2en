@@ -13,9 +13,9 @@ import type { ListArticlesDto } from './dto/list-articles.dto.js';
 import type {
   ArticleResponse,
   ArticleSummaryResponse,
-  ReviewIssue,
 } from './article.types.js';
 import { isContentBlocks } from './validation/content-blocks.validator.js';
+import { toReviewIssues } from './validation/review-issues.validator.js';
 
 const articleSelect = {
   id: true,
@@ -47,32 +47,6 @@ const articleSelect = {
 } satisfies Prisma.ArticleSelect;
 
 type ArticleRecord = Prisma.ArticleGetPayload<{ select: typeof articleSelect }>;
-
-// DB에 저장된 확인 필요 항목 중 모양이 맞는 것만 돌려준다
-function toReviewIssues(value: unknown): ReviewIssue[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item: unknown) =>
-    item &&
-    typeof item === 'object' &&
-    'id' in item &&
-    'key' in item &&
-    'reason' in item &&
-    'resolved' in item &&
-    typeof item.id === 'string' &&
-    typeof item.key === 'string' &&
-    typeof item.reason === 'string' &&
-    typeof item.resolved === 'boolean'
-      ? [
-          {
-            id: item.id,
-            key: item.key,
-            reason: item.reason,
-            resolved: item.resolved,
-          },
-        ]
-      : [],
-  );
-}
 
 function toArticle(
   record: ArticleRecord,

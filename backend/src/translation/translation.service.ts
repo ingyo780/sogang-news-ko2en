@@ -161,7 +161,8 @@ export class TranslationService {
           where: { id, status: 'TRANSLATING', updatedAt: startedAt },
           data: {
             contentBlocks,
-            status: 'IN_REVIEW',
+            // 확인 필요 항목이 있으면 담당자 확인이 끝날 때까지 '확인 필요' 상태로 둔다
+            status: reviewIssues.length ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
             contentVersion: { increment: 1 },
             reviewedVersion: null,
             reviewedAt: null,
