@@ -79,6 +79,14 @@ export interface Publication {
   publishedUrl: string | null;
   publishedAt: string | null;
   error: { code: string; message: string } | null;
+  completedAt?: string | null;
+}
+
+export interface CollectionHistoryItem {
+  article: ArticleSummary;
+  firstCollectedAt: string;
+  lastCollectedAt: string | null;
+  collectionOrigin: "extracted" | "database" | "legacy";
 }
 
 // 기사 목록: 콘텐츠·이미지 대신 제목만 제공

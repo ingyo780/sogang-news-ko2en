@@ -6,6 +6,7 @@ import type { ArticlesService } from '../articles/articles.service.js';
 import type { SourceClient } from './source-client.service.js';
 import type { SogangArticleExtractor } from './sogang-article.extractor.js';
 import type { ImageStorageService } from './image-storage.service.js';
+import type { CollectionHistoryService } from './collection-history.service.js';
 
 describe('collection origin', () => {
   it.each([true, false])(
@@ -42,6 +43,9 @@ describe('collection origin', () => {
       source as unknown as SourceClient,
       extractor as unknown as SogangArticleExtractor,
       storage as unknown as ImageStorageService,
+      {
+        record: vi.fn().mockResolvedValue(undefined),
+      } as unknown as CollectionHistoryService,
     );
     expect(
       await service.collect('https://www.sogang.ac.kr/ko/detail/1'),

@@ -16,6 +16,28 @@ interface SourceArticle {
   }[];
 }
 
+export function sourcePublicationDate(
+  snapshot: Pick<PublicationSnapshot, 'sourceRegisteredAt'>,
+): string {
+  if (!snapshot.sourceRegisteredAt)
+    throw new ConflictException({
+      code: 'SOURCE_PUBLICATION_DATE_MISSING',
+      message: '한국어 원문의 게시일을 확인한 뒤 게시해 주세요.',
+    });
+  const date = new Date(snapshot.sourceRegisteredAt);
+  if (!Number.isFinite(date.getTime()))
+    throw new ConflictException({
+      code: 'SOURCE_PUBLICATION_DATE_INVALID',
+      message: '원문 게시일 형식이 올바르지 않습니다.',
+    });
+  if (date.getTime() > Date.now())
+    throw new ConflictException({
+      code: 'SOURCE_PUBLICATION_DATE_FUTURE',
+      message: '원문 게시일이 미래입니다. 원문 날짜를 확인해 주세요.',
+    });
+  return date.toISOString();
+}
+
 function invalid(message: string): never {
   throw new ConflictException({
     code: 'ARTICLE_NOT_READY_TO_PUBLISH',

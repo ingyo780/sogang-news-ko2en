@@ -1,6 +1,7 @@
 import {
   publicationSnapshot,
   renderPublication,
+  sourcePublicationDate,
 } from './publication-content.js';
 import type { ArticleContentBlock } from '../articles/article.types.js';
 
@@ -41,6 +42,21 @@ function article() {
 }
 
 describe('publication content contract', () => {
+  it('preserves the source instant across Korean midnight and UTC conversion', () => {
+    expect(
+      sourcePublicationDate({
+        sourceRegisteredAt: '2026-11-21T00:30:00+09:00',
+      }),
+    ).toBe('2026-11-20T15:30:00.000Z');
+  });
+  it.each([null, 'invalid', '2999-01-01T00:00:00Z'])(
+    'blocks unusable source date %s without falling back to today',
+    (value) => {
+      expect(() =>
+        sourcePublicationDate({ sourceRegisteredAt: value }),
+      ).toThrow();
+    },
+  );
   it('preserves block order, captions, line breaks, links and the source date while escaping text', () => {
     const snapshot = publicationSnapshot(article());
     const html = renderPublication(snapshot, {

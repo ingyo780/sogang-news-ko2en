@@ -16,6 +16,7 @@ import {
   renderPublication,
   publicationExcerpt,
   escapeHtml,
+  sourcePublicationDate,
 } from './publication-content.js';
 import { PublicationFiles } from './publication-files.service.js';
 import { WordPressClient, WordPressError } from './wordpress.client.js';
@@ -43,6 +44,7 @@ function result(job: Publication): PublicationResponse {
     postId: job.postId,
     publishedUrl: job.publishedUrl,
     publishedAt: job.publishedAt?.toISOString() ?? null,
+    completedAt: job.completedAt?.toISOString() ?? null,
     error: job.errorCode
       ? {
           code: job.errorCode,
@@ -156,10 +158,17 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
         message: '현재 번역에 대한 검증을 완료해 주세요.',
       });
     }
+    sourcePublicationDate(snapshot);
     const hash = createHash('sha256')
       .update(JSON.stringify(snapshot))
       .digest('hex');
-    if (previous && previous.snapshotHash !== hash)
+    const replaceUnusedSnapshot =
+      previous?.state === 'FAILED' &&
+      previous.phase === 'QUEUED' &&
+      !previous.postId &&
+      !previous.pendingImageId &&
+      !Object.keys(mediaOf(previous)).length;
+    if (previous && previous.snapshotHash !== hash && !replaceUnusedSnapshot)
       throw new ConflictException({
         code: 'PUBLICATION_CONTENT_CHANGED',
         message:
@@ -196,6 +205,9 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           snapshotHash: hash,
         },
         update: {
+          ...(replaceUnusedSnapshot
+            ? { snapshot: asJson(snapshot), snapshotHash: hash }
+            : {}),
           state: 'QUEUED',
           errorCode: null,
           errorMessage: null,
@@ -231,10 +243,29 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       );
   }
 
-  private async finish(articleId: string, owner: string, post: WordPressPost) {
+  private async finish(
+    articleId: string,
+    owner: string,
+    post: WordPressPost,
+    expectedDate: string,
+  ) {
     const remoteDate = post.date_gmt
-      ? new Date(`${post.date_gmt}Z`)
-      : new Date();
+      ? new Date(
+          /(?:Z|[+-]\d\d:\d\d)$/.test(post.date_gmt)
+            ? post.date_gmt
+            : `${post.date_gmt}Z`,
+        )
+      : new Date(NaN);
+    if (
+      !Number.isFinite(remoteDate.getTime()) ||
+      Math.floor(remoteDate.getTime() / 1000) !==
+        Math.floor(Date.parse(expectedDate) / 1000)
+    )
+      throw new WordPressError(
+        'WORDPRESS_DATE_MISMATCH',
+        'WordPress 게시일이 원문 게시일과 일치하는지 확인하지 못했습니다. 게시 결과 확인을 사용해 주세요.',
+        true,
+      );
     await this.prisma.$transaction(async (tx) => {
       const updated = await tx.publication.updateMany({
         where: { articleId, owner, state: 'RUNNING' },
@@ -243,9 +274,8 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           phase: 'COMPLETE',
           postId: post.id,
           publishedUrl: post.link,
-          publishedAt: Number.isNaN(remoteDate.getTime())
-            ? new Date()
-            : remoteDate,
+          publishedAt: remoteDate,
+          completedAt: new Date(),
           errorCode: null,
           errorMessage: null,
           owner: null,
@@ -353,6 +383,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
     }, 15000);
     heartbeat.unref();
     try {
+      const expectedDate = sourcePublicationDate(snapshot);
       if (!postId) {
         await this.checkpoint(job.articleId, owner, {
           phase: 'DRAFT',
@@ -411,6 +442,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
       });
       const published = await this.wordpress.updatePost(postId, {
         status: 'publish',
+        date_gmt: expectedDate.replace(/\.\d{3}Z$/, ''),
       });
       if (published.status !== 'publish')
         throw new WordPressError(
@@ -418,7 +450,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           'WordPress 공개 상태를 확인할 수 없습니다.',
           true,
         );
-      await this.finish(job.articleId, owner, published);
+      await this.finish(job.articleId, owner, published, expectedDate);
       mutationInProgress = false;
     } catch (error) {
       if (
@@ -428,14 +460,23 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
         return;
       const uncertain =
         error instanceof WordPressError ? error.uncertain : mutationInProgress;
+      const dateError =
+        error instanceof ConflictException
+          ? (error.getResponse() as { code?: string; message?: string })
+          : null;
       const details =
         error instanceof WordPressError
           ? { code: error.code, message: error.message }
-          : {
-              code: 'PUBLICATION_FAILED',
-              message:
-                '게시 작업을 완료하지 못했습니다. 이미지 파일과 서버 상태를 확인해 주세요.',
-            };
+          : dateError?.code
+            ? {
+                code: dateError.code,
+                message: dateError.message ?? '원문 게시일을 확인해 주세요.',
+              }
+            : {
+                code: 'PUBLICATION_FAILED',
+                message:
+                  '게시 작업을 완료하지 못했습니다. 이미지 파일과 서버 상태를 확인해 주세요.',
+              };
       await this.fail(
         job.articleId,
         owner,
@@ -510,7 +551,13 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           true,
         );
       }
-      if (post.status === 'publish') await this.finish(articleId, owner, post);
+      if (post.status === 'publish')
+        await this.finish(
+          articleId,
+          owner,
+          post,
+          sourcePublicationDate(snapshotOf(job)),
+        );
       else
         await this.checkpoint(articleId, owner, {
           state: 'QUEUED',

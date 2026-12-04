@@ -4,6 +4,8 @@ import { getTranslationConfiguration } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
 import type { ArticleSummary } from "../types";
 import { statusLabel } from "../utils/articleStatus";
+import ErrorNotice from "./ErrorNotice";
+import { ApiError, asApiError } from "../utils/apiError";
 
 interface Props {
   targets: ArticleSummary[];
@@ -13,7 +15,7 @@ interface Props {
 export default function TranslationPanel({ targets, onRemove }: Props) {
   const navigate = useNavigate();
   const [config, setConfig] = useState<TranslationConfiguration | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => {
     let active = true;
     getTranslationConfiguration()
@@ -21,12 +23,7 @@ export default function TranslationPanel({ targets, onRemove }: Props) {
         if (active) setConfig(value);
       })
       .catch((error) => {
-        if (active)
-          setError(
-            error instanceof Error
-              ? error.message
-              : "번역 연결을 확인하지 못했습니다.",
-          );
+        if (active) setError(asApiError(error));
       });
     return () => {
       active = false;
@@ -55,13 +52,17 @@ export default function TranslationPanel({ targets, onRemove }: Props) {
           모델: <strong>{config?.model || "확인 중"}</strong>
         </p>
         {config && !config.configured && (
-          <p className="error">서버에 번역 연결이 설정되지 않았습니다.</p>
+          <ErrorNotice
+            error={
+              new ApiError(
+                "TRANSLATION_NOT_CONFIGURED",
+                "서버에 번역 연결이 설정되지 않았습니다.",
+              )
+            }
+            context="translation"
+          />
         )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <ErrorNotice error={error} context="translation" />}
       </div>
       <h3>선택 기사 {targets.length}건</h3>
       <div className="target-list">

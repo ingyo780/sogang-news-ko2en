@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
+import HelpDialog from "./HelpDialog";
 
 // 헤더의 보기 설정 아이콘과 번역·검증 화면이 함께 쓰는 값
 export type LayoutContext = {
@@ -10,6 +11,7 @@ export type LayoutContext = {
 function Layout() {
   const location = useLocation();
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const onTranslate = location.pathname === "/translate";
   return (
     <div className={`app-shell${onTranslate ? " app-shell-wide" : ""}`}>
@@ -23,6 +25,9 @@ function Layout() {
             <NavLink to="/translate">번역·검증</NavLink>
             <NavLink to="/publications">검증 완료·게시</NavLink>
           </nav>
+          <button className="help-button" onClick={() => setHelpOpen(true)}>
+            도움말
+          </button>
           {onTranslate && (
             <button
               className="icon-button"
@@ -54,6 +59,7 @@ function Layout() {
           { viewSettingsOpen, setViewSettingsOpen } satisfies LayoutContext
         }
       />
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }

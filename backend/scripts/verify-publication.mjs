@@ -252,6 +252,113 @@ try {
     });
     return { status: response.status, body: await response.json() };
   }
+  // Durable history and source-date correction use the real routes and an
+  // isolated database; no real article is collected or changed.
+  const historyTitle = `History ${runId}`;
+  const historyArticle = (
+    await api('', 'POST', {
+      sourceUrl: 'https://www.sogang.ac.kr/ko/detail/900000001',
+      contentBlocks: [
+        {
+          id: 'title',
+          type: 'title',
+          textKo: historyTitle,
+          textEn: 'History sample',
+        },
+      ],
+      images: [],
+    })
+  ).body;
+  assert.ok(historyArticle.id);
+  await api('', 'POST', {
+    sourceUrl: 'https://www.sogang.ac.kr/ko/detail/900000002',
+    contentBlocks: [
+      {
+        id: 'title',
+        type: 'title',
+        textKo: `${historyTitle} second`,
+        textEn: 'Second sample',
+      },
+    ],
+    images: [],
+  });
+  async function history(query) {
+    const response = await fetch(`${origin}/api/collection/history?${query}`);
+    return { status: response.status, body: await response.json() };
+  }
+  const collectedAgain = await api('collect', 'POST', {
+    url: historyArticle.sourceUrl,
+  });
+  assert.equal(collectedAgain.status, 200);
+  assert.equal(collectedAgain.body.collectionOrigin, 'database');
+  assert.equal(
+    (await api(historyArticle.id)).body.updatedAt,
+    historyArticle.updatedAt,
+  );
+  const historyPage = await history(
+    new URLSearchParams({ q: historyTitle, limit: '1' }),
+  );
+  assert.equal(historyPage.status, 200);
+  assert.equal(historyPage.body.items.length, 1);
+  assert.ok(historyPage.body.nextCursor);
+  const nextHistory = await history(
+    new URLSearchParams({
+      q: historyTitle,
+      limit: '1',
+      after: historyPage.body.nextCursor,
+    }),
+  );
+  assert.equal(nextHistory.body.items.length, 1);
+  assert.notEqual(
+    nextHistory.body.items[0].article.id,
+    historyPage.body.items[0].article.id,
+  );
+  const allHistory = await history(new URLSearchParams({ q: historyTitle }));
+  assert.equal(allHistory.body.items.length, 2);
+  assert.equal(
+    allHistory.body.items.find((item) => item.article.id === historyArticle.id)
+      .collectionOrigin,
+    'database',
+  );
+  assert.equal((await history('after=invalid')).status, 400);
+  pass(
+    'persistent history, search, keyset pagination, DB reuse and unchanged review version verified',
+  );
+  await connection.query(
+    'UPDATE "Article" SET "status"=\'IN_REVIEW\' WHERE "id"=$1',
+    [historyArticle.id],
+  );
+  const approvedWithoutDate = await api(
+    `${historyArticle.id}/approve`,
+    'POST',
+    { expectedUpdatedAt: historyArticle.updatedAt },
+  );
+  assert.equal(approvedWithoutDate.status, 200);
+  assert.equal(
+    (await api(`${historyArticle.id}/publish`, 'POST')).body.code,
+    'SOURCE_PUBLICATION_DATE_MISSING',
+  );
+  const corrected = await api(`${historyArticle.id}/source-date`, 'PATCH', {
+    expectedUpdatedAt: approvedWithoutDate.body.updatedAt,
+    publishedAt: sourceDate,
+  });
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.body.status, 'IN_REVIEW');
+  assert.equal(corrected.body.reviewedAt, null);
+  assert.equal(corrected.body.publishedAt, sourceDate);
+  assert.deepEqual(corrected.body.contentBlocks, historyArticle.contentBlocks);
+  assert.equal(
+    (
+      await api(`${historyArticle.id}/source-date`, 'PATCH', {
+        expectedUpdatedAt: approvedWithoutDate.body.updatedAt,
+        publishedAt: sourceDate,
+      })
+    ).body.code,
+    'ARTICLE_CHANGED',
+  );
+  pass(
+    'missing original date blocks publication; correction preserves translation and requires renewed approval',
+  );
   assert.equal((await api('not-a-uuid/publish', 'POST')).status, 400);
   assert.equal((await api(`${randomUUID()}/publish`, 'POST')).status, 404);
   assert.equal((await api(`${randomUUID()}/publication`)).status, 404);
@@ -314,10 +421,9 @@ try {
     'ARTICLE_CHANGED',
   );
   assert.equal((await api('?status=INVALID')).status, 400);
-  assert.equal(
-    (await api('?status=IN_REVIEW&limit=1')).body.items[0].id,
-    articleId,
-  );
+  const reviewList = (await api('?status=IN_REVIEW&limit=100')).body.items;
+  assert.ok(reviewList.some((article) => article.id === articleId));
+  assert.ok(reviewList.every((article) => article.status === 'IN_REVIEW'));
   assert.equal((await api('?status=APPROVED')).body.items.length, 0);
   assert.equal(
     (await api(`${articleId}/publish`, 'POST')).body.code,
@@ -533,6 +639,12 @@ try {
   assert.equal(job.attempts, 1);
   const published = await wordpress(`posts/${wpPostId}?context=edit`);
   assert.equal(published.status, 'publish');
+  assert.equal(new Date(`${published.date_gmt}Z`).toISOString(), sourceDate);
+  assert.equal(job.publishedAt, sourceDate);
+  assert.ok(Date.parse(job.completedAt) > Date.parse(sourceDate));
+  pass(
+    'WordPress uses the original publication date and records processing completion separately',
+  );
   assert.equal(published.title.raw, title);
   assert.equal(published.featured_media, wpMediaIds[0]);
   assert.ok(

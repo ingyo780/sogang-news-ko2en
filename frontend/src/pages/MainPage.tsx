@@ -1,6 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { collectArticle } from "../api/articles";
+import { collectArticle, getArticle, summarizeArticle } from "../api/articles";
+import CollectionHistoryDialog from "../components/CollectionHistoryDialog";
+import ErrorNotice from "../components/ErrorNotice";
+import { ApiError, asApiError } from "../utils/apiError";
+import { loadWorkspace, persistWorkspace } from "../utils/collectionWorkspace";
 import ArticleList from "../components/ArticleList";
 import TranslationPanel from "../components/TranslationPanel";
 import type { CollectedArticle } from "../types";
@@ -11,25 +15,102 @@ function MainPage() {
   const [url, setUrl] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [articles, setArticles] = useState<CollectedArticle[]>([]);
-  const [selectedUrls, setSelectedUrls] = useState<string[]>([]);
+  const [workspace, setWorkspace] = useState(loadWorkspace);
+  const [records, setRecords] = useState<Record<string, CollectedArticle>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [restoring, setRestoring] = useState(!!workspace.ids.length);
+  const [restoreTick, setRestoreTick] = useState(0);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApiError | null>(null);
+  const [errorContext, setErrorContext] = useState<"collection" | "history">(
+    "collection",
+  );
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const collecting = useRef(false);
+  const articles = workspace.ids.flatMap((id) =>
+    records[id] ? [records[id]] : [],
+  );
+  const selectedUrls = articles
+    .filter((article) => workspace.selectedIds.includes(article.id))
+    .map((article) => article.sourceUrl);
+  useEffect(() => {
+    const saved = persistWorkspace(workspace);
+    queueMicrotask(() => setStorageFailed(!saved));
+  }, [workspace]);
+  useEffect(() => {
+    let active = true;
+    if (!workspace.ids.length) {
+      queueMicrotask(() => {
+        if (active) setRestoring(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    Promise.allSettled(workspace.ids.map((id) => getArticle(id))).then(
+      (results) => {
+        if (!active) return;
+        const loaded: Record<string, CollectedArticle> = {};
+        const missing: string[] = [];
+        let failure: ApiError | null = null;
+        results.forEach((result, index) => {
+          const id = workspace.ids[index];
+          if (result.status === "fulfilled")
+            loaded[id] = {
+              ...summarizeArticle(result.value),
+              collectionOrigin: workspace.origins[id] ?? "database",
+            };
+          else if (asApiError(result.reason).status === 404) missing.push(id);
+          else failure = asApiError(result.reason);
+        });
+        setRecords((old) => ({ ...old, ...loaded }));
+        if (missing.length)
+          setWorkspace((old) => ({
+            ...old,
+            ids: old.ids.filter((id) => !missing.includes(id)),
+            selectedIds: old.selectedIds.filter((id) => !missing.includes(id)),
+          }));
+        setError(failure);
+        if (failure) setErrorContext("history");
+        setRestoring(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [workspace.ids, workspace.origins, restoreTick]);
+
+  function addToWorkspace(values: CollectedArticle[]) {
+    setRecords((old) => ({
+      ...old,
+      ...Object.fromEntries(values.map((article) => [article.id, article])),
+    }));
+    setWorkspace((old) => ({
+      ...old,
+      ids: [...new Set([...old.ids, ...values.map((article) => article.id)])],
+      origins: {
+        ...old.origins,
+        ...Object.fromEntries(
+          values.map((article) => [article.id, article.collectionOrigin]),
+        ),
+      },
+    }));
+  }
 
   async function handleCollect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (collecting.current || mode !== "url") return;
-    setError("");
+    setError(null);
+    setErrorContext("collection");
     setNotice("");
     setHighlightedId(null);
     let normalized: string;
     try {
       normalized = normalizeArticleUrl(url);
     } catch (error) {
-      setError((error as Error).message);
+      setError(new ApiError("INVALID_ARTICLE_URL", (error as Error).message));
       return;
     }
     const existing = articles.find(
@@ -37,18 +118,22 @@ function MainPage() {
     );
     if (existing) {
       setHighlightedId(existing.id);
-      setNotice("이미 목록에 있는 기사입니다. 해당 행을 표시했습니다.");
+      setNotice("이미 작업 목록에 있는 기사입니다. 해당 행을 표시했습니다.");
+    }
+    if (!existing && workspace.ids.length >= 100) {
+      setError(
+        new ApiError(
+          "WORKSPACE_LIMIT",
+          "작업 목록은 최대 100건입니다. 사용하지 않는 기사를 목록에서 제외한 뒤 추가하세요.",
+        ),
+      );
       return;
     }
     collecting.current = true;
     setLoading(true);
     try {
       const article = await collectArticle(normalized);
-      setArticles((current) =>
-        current.some((item) => item.id === article.id)
-          ? current
-          : [...current, article],
-      );
+      addToWorkspace([article]);
       setHighlightedId(article.id);
       setNotice(
         article.collectionOrigin === "database"
@@ -56,9 +141,7 @@ function MainPage() {
           : "새 기사를 추출해 저장했습니다. 번역할 기사를 선택해 주세요.",
       );
     } catch (error) {
-      setError(
-        `${error instanceof Error ? error.message : "기사 수집에 실패했습니다."} 입력한 URL을 확인한 후 다시 시도해 주세요.`,
-      );
+      setError(asApiError(error));
     } finally {
       collecting.current = false;
       setLoading(false);
@@ -66,11 +149,14 @@ function MainPage() {
   }
 
   function toggleArticle(sourceUrl: string) {
-    setSelectedUrls((current) =>
-      current.includes(sourceUrl)
-        ? current.filter((item) => item !== sourceUrl)
-        : [...current, sourceUrl],
-    );
+    const id = articles.find((article) => article.sourceUrl === sourceUrl)?.id;
+    if (id)
+      setWorkspace((old) => ({
+        ...old,
+        selectedIds: old.selectedIds.includes(id)
+          ? old.selectedIds.filter((item) => item !== id)
+          : [...old.selectedIds, id],
+      }));
   }
 
   const targets = selectedUrls.flatMap((sourceUrl) => {
@@ -86,7 +172,10 @@ function MainPage() {
       </p>
       <div className="workspace">
         <section className="panel" aria-labelledby="collection-heading">
-          <h2 id="collection-heading">기사 수집</h2>
+          <div className="panel-heading">
+            <h2 id="collection-heading">기사 수집</h2>
+            <button onClick={() => setHistoryOpen(true)}>수집 이력</button>
+          </div>
           <div className="mode-switch" role="group" aria-label="수집 방식">
             <button
               type="button"
@@ -146,7 +235,7 @@ function MainPage() {
             <button
               className="collect-button"
               type="submit"
-              disabled={loading || mode === "period"}
+              disabled={loading || restoring || mode === "period"}
             >
               {loading ? "기사 수집 중…" : "기사 가져오기"}
             </button>
@@ -155,8 +244,24 @@ function MainPage() {
             {loading ? "기사를 가져오고 있습니다. 잠시 기다려 주세요." : notice}
           </div>
           {error && (
+            <ErrorNotice
+              error={error}
+              context={errorContext}
+              onRetry={() => {
+                const form =
+                  document.querySelector<HTMLFormElement>(".panel form");
+                if (!loading) form?.requestSubmit();
+              }}
+              onRefresh={() => {
+                setRestoreTick((value) => value + 1);
+              }}
+            />
+          )}
+          {restoring && <p role="status">보관한 작업 목록을 불러오는 중…</p>}
+          {storageFailed && (
             <p className="error" role="alert">
-              {error}
+              브라우저에 작업 목록을 보관하지 못했습니다. 브라우저 저장 설정을
+              확인하세요. 기사는 수집 이력에서 다시 추가할 수 있습니다.
             </p>
           )}
           <ArticleList
@@ -170,12 +275,15 @@ function MainPage() {
               type="button"
               disabled={!articles.length}
               onClick={() =>
-                setSelectedUrls((current) => [
-                  ...new Set([
-                    ...current,
-                    ...articles.map((article) => article.sourceUrl),
-                  ]),
-                ])
+                setWorkspace((old) => ({
+                  ...old,
+                  selectedIds: [
+                    ...new Set([
+                      ...old.selectedIds,
+                      ...articles.map((article) => article.id),
+                    ]),
+                  ],
+                }))
               }
             >
               전체 선택
@@ -183,21 +291,49 @@ function MainPage() {
             <button
               type="button"
               disabled={!targets.length}
-              onClick={() => setSelectedUrls([])}
+              onClick={() =>
+                setWorkspace((old) => ({ ...old, selectedIds: [] }))
+              }
             >
               전체 해제
+            </button>
+            <button
+              disabled={!targets.length}
+              onClick={() =>
+                setWorkspace((old) => ({
+                  ...old,
+                  ids: old.ids.filter((id) => !old.selectedIds.includes(id)),
+                  selectedIds: [],
+                }))
+              }
+            >
+              선택 기사 목록에서 제외
             </button>
           </div>
         </section>
         <TranslationPanel
           targets={targets}
           onRemove={(sourceUrl) =>
-            setSelectedUrls((current) =>
-              current.filter((item) => item !== sourceUrl),
-            )
+            setWorkspace((old) => ({
+              ...old,
+              selectedIds: old.selectedIds.filter(
+                (id) => records[id]?.sourceUrl !== sourceUrl,
+              ),
+            }))
           }
         />
       </div>
+      {historyOpen && (
+        <CollectionHistoryDialog
+          existingIds={workspace.ids}
+          onClose={() => setHistoryOpen(false)}
+          onAdd={(values) => {
+            addToWorkspace(values);
+            setHistoryOpen(false);
+            setNotice(`${values.length}건을 작업 목록에 추가했습니다.`);
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -38,5 +38,6 @@ export interface PublicationResponse {
   postId: number | null;
   publishedUrl: string | null;
   publishedAt: string | null;
+  completedAt: string | null;
   error: { code: string; message: string } | null;
 }

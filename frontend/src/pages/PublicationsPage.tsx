@@ -9,6 +9,8 @@ import {
 import type { ArticleStatus, ArticleSummary, Publication } from "../types";
 import { formatDate, statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
+import ErrorNotice from "../components/ErrorNotice";
+import { ApiError, asApiError } from "../utils/apiError";
 
 type Tab = "ready" | "publishing" | "published" | "failed";
 const tabs: { id: Tab; label: string; statuses: ArticleStatus[] }[] = [
@@ -35,11 +37,13 @@ export default function PublicationsPage() {
   const [tab, setTab] = useState<Tab>("ready");
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [jobs, setJobs] = useState<Record<string, Publication>>({});
-  const [jobErrors, setJobErrors] = useState<Record<string, string>>({});
+  const [jobErrors, setJobErrors] = useState<Record<string, ApiError>>({});
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState<string>(location.state?.notice ?? "");
-  const [error, setError] = useState("");
-  const [actionErrors, setActionErrors] = useState<string[]>([]);
+  const [error, setError] = useState<ApiError | string>("");
+  const [actionErrors, setActionErrors] = useState<
+    { id: string; title: string; error: ApiError }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -62,18 +66,15 @@ export default function PublicationsPage() {
         );
         if (!active) return;
         const nextJobs: Record<string, Publication> = {};
-        const nextErrors: Record<string, string> = {};
+        const nextErrors: Record<string, ApiError> = {};
         results.forEach((result, index) => {
           if (result.status === "fulfilled")
             nextJobs[targets[index].id] = result.value;
-          else
-            nextErrors[targets[index].id] =
-              "게시 상태를 불러오지 못했습니다. 목록을 새로고침해 주세요.";
+          else nextErrors[targets[index].id] = asApiError(result.reason);
         });
         setArticles(rows);
         setJobs(nextJobs);
         setJobErrors(nextErrors);
-        setError("");
         setSelected((current) =>
           current.filter((id) =>
             rows.some(
@@ -84,12 +85,7 @@ export default function PublicationsPage() {
         if (rows.some((article) => article.status === "PUBLISHING"))
           timer = window.setTimeout(load, 2500);
       } catch (error) {
-        if (active)
-          setError(
-            error instanceof Error
-              ? error.message
-              : "목록을 불러오지 못했습니다.",
-          );
+        if (active) setError(asApiError(error));
       } finally {
         if (active) setLoading(false);
       }
@@ -116,22 +112,24 @@ export default function PublicationsPage() {
     setActionErrors([]);
     setError("");
     let succeeded = 0;
-    const failures: string[] = [];
+    const failures: { id: string; title: string; error: ApiError }[] = [];
     for (const id of selected) {
       try {
         await publishArticle(id);
         succeeded++;
       } catch (error) {
-        failures.push(
-          `${articles.find((article) => article.id === id)?.titleKo ?? id}: ${error instanceof Error ? error.message : "게시 요청 실패"}`,
-        );
+        failures.push({
+          id,
+          title: articles.find((article) => article.id === id)?.titleKo ?? id,
+          error: asApiError(error),
+        });
       }
     }
     setNotice(
       `게시 요청 ${succeeded}건 접수${failures.length ? `, 실패 ${failures.length}건` : ""}. 게시 중·게시 완료 탭에서 결과를 확인할 수 있습니다.`,
     );
     setActionErrors(failures);
-    setSelected([]);
+    setSelected(failures.map((failure) => failure.id));
     setRefresh((value) => value + 1);
     if (succeeded && !failures.length) setTab("publishing");
     running.current = false;
@@ -162,11 +160,40 @@ export default function PublicationsPage() {
             : "게시 작업이 접수되었습니다. 진행 결과를 확인해 주세요.",
       );
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "게시 요청을 처리하지 못했습니다.",
+      setError(asApiError(error));
+    } finally {
+      setRefresh((value) => value + 1);
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  async function checkPublication(id: string) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      let job = await getPublication(id);
+      if (job.state === "UNKNOWN") job = await reconcilePublication(id);
+      setJobs((current) => ({ ...current, [id]: job }));
+      setTab(
+        job.state === "PUBLISHED"
+          ? "published"
+          : job.state === "FAILED" || job.state === "UNKNOWN"
+            ? "failed"
+            : "publishing",
       );
+      setNotice(
+        job.state === "PUBLISHED"
+          ? "기존 게시 완료를 확인했습니다."
+          : job.state === "UNKNOWN"
+            ? "게시 여부를 아직 확인하지 못했습니다. 오류 안내에 따라 기존 WordPress 글을 확인하세요."
+            : job.state === "FAILED"
+              ? "게시 실패 상태를 확인했습니다. 원인을 해결한 뒤 재시도할 수 있습니다."
+              : "기존 게시 작업을 확인했습니다. 진행 결과를 확인해 주세요.",
+      );
+    } catch (error) {
+      setError(asApiError(error));
     } finally {
       setRefresh((value) => value + 1);
       running.current = false;
@@ -204,14 +231,27 @@ export default function PublicationsPage() {
         </p>
       )}
       {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+        <ErrorNotice
+          error={error}
+          context="publication"
+          onRefresh={() => setRefresh((value) => value + 1)}
+        />
       )}
       {!!actionErrors.length && (
-        <ul className="error" role="alert">
-          {actionErrors.map((message, index) => (
-            <li key={index}>{message}</li>
+        <ul>
+          {actionErrors.map((failure) => (
+            <li key={failure.id}>
+              <strong>{failure.title}</strong>
+              <ErrorNotice
+                error={failure.error}
+                context="publication"
+                articleId={failure.id}
+                onCheckPublication={() => {
+                  void checkPublication(failure.id);
+                }}
+                onRefresh={() => setRefresh((value) => value + 1)}
+              />
+            </li>
           ))}
         </ul>
       )}
@@ -295,18 +335,41 @@ export default function PublicationsPage() {
                 <p className="preserve-lines">{article.titleEn}</p>
                 <p className="hint">
                   검증 완료: {formatDate(article.reviewedAt)}
+                  {` · 원문 게시일: ${formatDate(article.publishedAt)}`}
                 </p>
                 {job && (
                   <p className="hint">
                     {phaseLabel[job.phase] ?? statusLabel[article.status]} ·
                     이미지 {job.uploadedImages}/{job.totalImages}
-                    {job.publishedAt &&
-                      ` · 게시: ${formatDate(job.publishedAt)}`}
+                    {job.completedAt &&
+                      ` · 게시 처리 완료: ${formatDate(job.completedAt)}`}
                   </p>
                 )}
-                {job?.error && <p className="error">{job.error.message}</p>}
+                {job?.error && (
+                  <ErrorNotice
+                    error={job.error}
+                    context="publication"
+                    articleId={article.id}
+                    onCheckPublication={
+                      article.status === "UPLOAD_UNKNOWN"
+                        ? () => {
+                            void retry(article);
+                          }
+                        : undefined
+                    }
+                    onRefresh={() => setRefresh((value) => value + 1)}
+                  />
+                )}
                 {jobErrors[article.id] && (
-                  <p className="error">{jobErrors[article.id]}</p>
+                  <ErrorNotice
+                    error={jobErrors[article.id]}
+                    context="publication"
+                    articleId={article.id}
+                    onCheckPublication={() => {
+                      void checkPublication(article.id);
+                    }}
+                    onRefresh={() => setRefresh((value) => value + 1)}
+                  />
                 )}
               </div>
               <div className="card-actions">
