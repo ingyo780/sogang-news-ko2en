@@ -1,3 +1,4 @@
+import { currentActor } from '../auth/auth.http.js';
 import {
   Body,
   Controller,
@@ -11,26 +12,17 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { TranslationSettingsService } from './translation-settings.service.js';
 import {
   ApplyTranslationSettingsDto,
   ConnectTranslationDto,
 } from './dto/translation-settings.dto.js';
-import {
-  assertSettingsOrigin,
-  sessionToken,
-  setSessionCookie,
-} from './translation-session.http.js';
 import type { TranslationProvider } from './translation-provider.js';
 
 @Controller('translation')
 export class TranslationConfigController {
-  constructor(
-    private readonly settings: TranslationSettingsService,
-    private readonly config: ConfigService,
-  ) {}
+  constructor(private readonly settings: TranslationSettingsService) {}
 
   @Get('config')
   configuration(
@@ -38,7 +30,7 @@ export class TranslationConfigController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'no-store');
-    return this.settings.configuration(sessionToken(request));
+    return this.settings.configuration(currentActor(request).id);
   }
 
   @Post('credentials')
@@ -48,14 +40,13 @@ export class TranslationConfigController {
     @Res({ passthrough: true }) response: Response,
     @Body() input: ConnectTranslationDto,
   ) {
-    assertSettingsOrigin(request, this.config);
     const result = await this.settings.connect(
-      sessionToken(request),
+      currentActor(request).id,
       input.provider,
       input.apiKey,
     );
-    setSessionCookie(response, result.token, this.config);
-    return result.config;
+    response.setHeader('Cache-Control', 'no-store');
+    return result;
   }
 
   @Patch('config')
@@ -64,10 +55,9 @@ export class TranslationConfigController {
     @Res({ passthrough: true }) response: Response,
     @Body() input: ApplyTranslationSettingsDto,
   ) {
-    assertSettingsOrigin(request, this.config);
     response.setHeader('Cache-Control', 'no-store');
     return this.settings.apply(
-      sessionToken(request),
+      currentActor(request).id,
       input.credentialId,
       input.model,
     );
@@ -87,8 +77,7 @@ export class TranslationConfigController {
     )
     provider: TranslationProvider,
   ) {
-    assertSettingsOrigin(request, this.config);
     response.setHeader('Cache-Control', 'no-store');
-    return this.settings.disconnect(sessionToken(request), provider);
+    return this.settings.disconnect(currentActor(request).id, provider);
   }
 }

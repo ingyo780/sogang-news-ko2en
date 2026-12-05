@@ -1,3 +1,4 @@
+import { currentActor } from '../auth/auth.http.js';
 import {
   Body,
   Controller,
@@ -9,20 +10,12 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { ConfigService } from '@nestjs/config';
-import {
-  assertSettingsOrigin,
-  sessionToken,
-} from '../translation/translation-session.http.js';
 import { AutomaticPublicationService } from './automatic-publication.service.js';
 import { CreateAutomaticPublicationDto } from './dto/create-automatic-publication.dto.js';
 
 @Controller('automatic-publications')
 export class AutomaticPublicationController {
-  constructor(
-    private readonly automatic: AutomaticPublicationService,
-    private readonly config: ConfigService,
-  ) {}
+  constructor(private readonly automatic: AutomaticPublicationService) {}
 
   @Post()
   @HttpCode(202)
@@ -30,8 +23,11 @@ export class AutomaticPublicationController {
     @Body() input: CreateAutomaticPublicationDto,
     @Req() request: Request,
   ) {
-    assertSettingsOrigin(request, this.config);
-    return this.automatic.create(input, sessionToken(request));
+    return this.automatic.create(
+      input,
+      currentActor(request).id,
+      currentActor(request),
+    );
   }
 
   @Post(':id/resume')
@@ -40,8 +36,11 @@ export class AutomaticPublicationController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() request: Request,
   ) {
-    assertSettingsOrigin(request, this.config);
-    return this.automatic.resume(id, sessionToken(request));
+    return this.automatic.resume(
+      id,
+      currentActor(request).id,
+      currentActor(request),
+    );
   }
 
   @Post(':id/cancel')
@@ -50,12 +49,16 @@ export class AutomaticPublicationController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() request: Request,
   ) {
-    assertSettingsOrigin(request, this.config);
-    return this.automatic.cancel(id);
+    return this.automatic.cancel(id, currentActor(request));
+  }
+
+  @Get()
+  list(@Req() request: Request) {
+    return this.automatic.list(currentActor(request).id);
   }
 
   @Get(':id')
-  get(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.automatic.get(id);
+  get(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: Request) {
+    return this.automatic.get(id, currentActor(request).id);
   }
 }

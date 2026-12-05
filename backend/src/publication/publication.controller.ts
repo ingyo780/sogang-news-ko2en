@@ -1,3 +1,5 @@
+import type { Request } from 'express';
+import { currentActor } from '../auth/auth.http.js';
 import {
   Controller,
   Get,
@@ -5,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
 } from '@nestjs/common';
 import { PublicationService } from './publication.service.js';
 
@@ -14,8 +17,8 @@ export class PublicationController {
 
   @Post('publish')
   @HttpCode(202)
-  start(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.publication.start(id);
+  start(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: Request) {
+    return this.publication.start(id, { actor: currentActor(request) });
   }
 
   @Get('publication')

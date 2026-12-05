@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Uses the running backend. One untranslated public article, one paid API request.
 // Explicitly connects backend/.env's key through the browser-session API.
 // Credentials and the session cookie are never printed or included in reports.
@@ -41,6 +42,7 @@ async function api(route, options) {
     );
   return body;
 }
+cookie = await loginAdministrator(origin);
 const connected = await api('translation/credentials', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },

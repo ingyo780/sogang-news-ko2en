@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // HTTP + isolated PostgreSQL with source fixtures. No LLM calls or WordPress writes.
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
@@ -131,12 +132,16 @@ try {
   );
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
+  const cookie = await loginAdministrator(origin);
   async function api(route, method = 'GET', body) {
     const response = await fetch(`${origin}/api/${route}`, {
       method,
+      headers: {
+        Cookie: cookie,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
       ...(body
         ? {
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           }
         : {}),

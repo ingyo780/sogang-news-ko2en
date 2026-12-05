@@ -3,6 +3,7 @@ import {
   cancelAutomaticPublication,
   createAutomaticPublication,
   getAutomaticPublication,
+  getAutomaticPublications,
   resumeAutomaticPublication,
   translationSnapshot,
 } from "../api/articles";
@@ -58,6 +59,11 @@ export default function AutomaticPublicationPanel({
   configuration: TranslationConfiguration | null;
 }) {
   const [request, setRequest] = useState(loadRequest);
+  const [history, setHistory] = useState<
+    import("../api/articles").AutomaticPublicationSummary[] | null
+  >(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [historyError, setHistoryError] = useState<ApiError | null>(null);
   const [job, setJob] = useState<AutomaticPublicationBatch | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [tick, setTick] = useState(0);
@@ -68,7 +74,31 @@ export default function AutomaticPublicationPanel({
   const pending = !!request && !job?.completed;
 
   useEffect(() => {
-    if (!request) return;
+    let active = true;
+    void getAutomaticPublications()
+      .then((batches) => {
+        if (!active) return;
+        setHistory(batches);
+        setHistoryError(null);
+        const latest = batches.find((batch) => !batch.completed) ?? batches[0];
+        setRequest(
+          (current) =>
+            current ??
+            (latest
+              ? { requestId: latest.id, articleIds: latest.articleIds }
+              : null),
+        );
+      })
+      .catch((cause) => {
+        if (active) setHistoryError(asApiError(cause));
+      });
+    return () => {
+      active = false;
+    };
+  }, [historyRetry]);
+
+  useEffect(() => {
+    if (!request || !history) return;
     let active = true;
     let timer: number | undefined;
     let registered = false;
@@ -107,7 +137,7 @@ export default function AutomaticPublicationPanel({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [request, tick, onComplete]);
+  }, [request, tick, onComplete, history]);
 
   function start() {
     if (!articleIds.length || submitting.current || running) return;
@@ -124,6 +154,17 @@ export default function AutomaticPublicationPanel({
     }
     setError(null);
     setJob(null);
+    setHistory((current) =>
+      [
+        {
+          id: value.requestId,
+          articleIds: value.articleIds,
+          createdAt: new Date().toISOString(),
+          completed: false,
+        },
+        ...(current ?? []),
+      ].slice(0, 20),
+    );
     setRequest(value);
   }
   function cancelRemaining() {
@@ -157,9 +198,59 @@ export default function AutomaticPublicationPanel({
   const cancelled = job?.items.filter(isCancelled).length ?? 0;
   return (
     <div className="automatic-publication">
+      {historyError && (
+        <ErrorNotice
+          error={historyError}
+          context="publication"
+          onRetry={() => setHistoryRetry((value) => value + 1)}
+        />
+      )}
+      {!history && !historyError && (
+        <p role="status">자동 게시 기록을 불러오고 있습니다.</p>
+      )}
+      {!!history?.length && (
+        <label>
+          최근 자동 게시 작업
+          <select
+            value={
+              history.some((entry) => entry.id === request?.requestId)
+                ? request?.requestId
+                : ""
+            }
+            onChange={(event) => {
+              const selected = history.find(
+                (entry) => entry.id === event.target.value,
+              );
+              if (selected) {
+                setJob(null);
+                setError(null);
+                setRequest({
+                  requestId: selected.id,
+                  articleIds: selected.articleIds,
+                });
+              }
+            }}
+          >
+            <option value="" disabled>
+              작업 선택
+            </option>
+            {history.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {new Date(entry.createdAt).toLocaleString("ko-KR", {
+                  timeZone: "Asia/Seoul",
+                })}{" "}
+                · {entry.articleIds.length}건 ·{" "}
+                {(entry.id === job?.id ? job.completed : entry.completed)
+                  ? "종료"
+                  : "진행 중"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button
         className="automatic-publish-button"
-        disabled={running || (!pending && disabled)}
+        disabled={!history || running || (!pending && disabled)}
         onClick={
           job?.waitingForCredentials
             ? () => {
@@ -198,8 +289,8 @@ export default function AutomaticPublicationPanel({
         <>
           <p role="status">
             API 연결을 확인해 주세요. 화면 상단에서 키와 모델을 적용한 뒤 남은
-            작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않고, 재개한
-            브라우저의 키로 번역합니다.
+            작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않고, 관리자
+            계정에 연결된 키로 번역합니다.
           </p>
           <button type="button" onClick={cancelRemaining}>
             남은 작업 취소

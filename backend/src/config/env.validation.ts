@@ -140,6 +140,19 @@ export function validateEnvironment(config: Record<string, unknown>) {
   const openaiModel = readString(config, 'OPENAI_MODEL', 'gpt-6.2-sol').trim();
   if (!openaiModel) throw new Error('OPENAI_MODEL must not be empty.');
 
+  const adminId = readString(config, 'ADMIN_INITIAL_ID', 'sogang_admin');
+  const adminPassword = readString(
+    config,
+    'ADMIN_INITIAL_PASSWORD',
+    '1234567890',
+  );
+  if (!/^[A-Za-z0-9_.-]{3,64}$/.test(adminId))
+    throw new Error(
+      'ADMIN_INITIAL_ID must be 3-64 letters, digits, _, . or -.',
+    );
+  if (adminPassword.length < 10 || adminPassword.length > 128)
+    throw new Error('ADMIN_INITIAL_PASSWORD must be 10-128 characters.');
+
   return {
     NODE_ENV: nodeEnv,
     HOST: host,
@@ -155,5 +168,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     OPENAI_API_KEY: openaiApiKey,
     OPENAI_MODEL: openaiModel,
     TRANSLATION_ENCRYPTION_KEY: encryptionKey,
+    ADMIN_INITIAL_ID: adminId,
+    ADMIN_INITIAL_PASSWORD: adminPassword,
   };
 }

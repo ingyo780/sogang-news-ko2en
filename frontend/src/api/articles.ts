@@ -10,7 +10,8 @@ import type {
   CollectionBatch,
   CollectionBatchSummary,
 } from "../types";
-import { ApiError, readReviewChecks } from "../utils/apiError.ts";
+import { ApiError } from "../utils/apiError.ts";
+import { request } from "./request.ts";
 
 export interface TranslationConfiguration {
   configured: boolean;
@@ -60,56 +61,6 @@ export function shouldStopTranslationBatch(code: string) {
       code,
     )
   );
-}
-
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, { ...options, credentials: "same-origin" });
-  } catch {
-    throw new ApiError(
-      "NETWORK_ERROR",
-      "서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.",
-    );
-  }
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message =
-      body && typeof body === "object" && "message" in body
-        ? body.message
-        : null;
-    throw new ApiError(
-      body &&
-        typeof body === "object" &&
-        "code" in body &&
-        typeof body.code === "string"
-        ? body.code
-        : "HTTP_ERROR",
-      typeof message === "string"
-        ? message
-        : Array.isArray(message)
-          ? message.filter((item) => typeof item === "string").join(" ")
-          : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
-      response.status,
-      readReviewChecks(
-        body && typeof body === "object" && "checks" in body
-          ? body.checks
-          : null,
-      ),
-      body &&
-        typeof body === "object" &&
-        "validationReason" in body &&
-        typeof body.validationReason === "string"
-        ? body.validationReason
-        : undefined,
-    );
-  }
-  if (body === null)
-    throw new ApiError(
-      "RESPONSE_INVALID",
-      "서버 응답 형식이 올바르지 않습니다.",
-    );
-  return body as T;
 }
 
 export function summarizeArticle(article: Article): ArticleSummary {
@@ -403,4 +354,16 @@ export function getAutomaticPublication(
   id: string,
 ): Promise<import("../types").AutomaticPublicationBatch> {
   return request(`/api/automatic-publications/${encodeURIComponent(id)}`);
+}
+
+export interface AutomaticPublicationSummary {
+  id: string;
+  createdAt: string;
+  articleIds: string[];
+  completed: boolean;
+}
+export function getAutomaticPublications(): Promise<
+  AutomaticPublicationSummary[]
+> {
+  return request("/api/automatic-publications");
 }

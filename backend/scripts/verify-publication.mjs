@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Actual HTTP + isolated PostgreSQL + local WordPress integration check.
 // Credentials are read from backend/.env and never written to logs or fixtures.
 import assert from 'node:assert/strict';
@@ -241,7 +242,7 @@ try {
     try {
       if (
         (
-          await fetch(`${origin}/api/health/db`, {
+          await fetch(`${origin}/api/health`, {
             signal: AbortSignal.timeout(1000),
           })
         ).ok
@@ -255,11 +256,14 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   assert.ok(ready, 'Isolated backend did not start.');
+  const adminCookie = await loginAdministrator(origin);
   async function api(suffix, method = 'GET', body) {
     const response = await fetch(`${origin}/api/articles/${suffix}`, {
       method,
-      headers:
-        body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: {
+        Cookie: adminCookie,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
@@ -298,7 +302,9 @@ try {
     images: [],
   });
   async function history(query) {
-    const response = await fetch(`${origin}/api/collection/history?${query}`);
+    const response = await fetch(`${origin}/api/collection/history?${query}`, {
+      headers: { Cookie: adminCookie },
+    });
     return { status: response.status, body: await response.json() };
   }
   const collectedAgain = await api('collect', 'POST', {

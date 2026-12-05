@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Opt-in paid verification: real collection + translation + persistence over HTTP
 // in an isolated local PostgreSQL database. Never publishes to WordPress.
 import assert from 'node:assert/strict';
@@ -142,7 +143,7 @@ try {
       );
     }
   };
-  let cookie = '';
+  let cookie = await loginAdministrator(origin);
   async function api(route, method = 'GET', body) {
     const response = await fetch(`${origin}/api/${route}`, {
       method,

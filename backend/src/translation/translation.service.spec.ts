@@ -96,8 +96,14 @@ describe('article translation lifecycle', () => {
       apiKey: 'private-fixture-key',
     };
     await service.translateArticle(article.id, {}, context);
-    expect(llm.assertConfigured).toHaveBeenCalledWith(context);
-    expect(llm.translate.mock.calls[0][4]).toBe(context);
+    expect(llm.assertConfigured).toHaveBeenCalledWith({
+      ...context,
+      articleId: article.id,
+    });
+    expect(llm.translate.mock.calls[0][4]).toEqual({
+      ...context,
+      articleId: article.id,
+    });
     const data = prisma.article.updateMany.mock.calls[1][0].data;
     expect(data).toMatchObject({
       translationProvider: 'gemini',

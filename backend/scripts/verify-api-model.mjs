@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Isolated PostgreSQL + real HTTP. --live makes exactly one paid translation
 // request each to OpenAI and Gemini, using backend/.env. No WordPress publishing.
 import assert from 'node:assert/strict';
@@ -137,8 +138,10 @@ try {
   }
   let origin = await start();
   function browser() {
+    const session = loginAdministrator(origin);
     let cookie = '';
     return async (route, method = 'GET', body, headers = {}) => {
+      cookie ||= await session;
       const response = await fetch(`${origin}/api/${route}`, {
         method,
         headers: {
@@ -280,7 +283,10 @@ try {
   const openai = await connect(a, 'openai');
   const gemini = await connect(a, 'gemini');
   const claude = await connect(a, 'claude');
-  assert.equal((await b('translation/config')).body.configured, false);
+  assert.equal(
+    (await b('translation/config')).body.credentialId,
+    claude.credentialId,
+  );
   assert.equal(
     (
       await b('translation/config', 'PATCH', {
@@ -288,12 +294,27 @@ try {
         model: openai.model,
       })
     ).status,
-    503,
+    200,
+  );
+  assert.equal((await configured()).body.provider, 'openai');
+  assert.equal(
+    (
+      await b('translation/config', 'PATCH', {
+        credentialId: claude.credentialId,
+        model: claude.model,
+      })
+    ).status,
+    200,
   );
   assert.equal(
-    (await b(`articles/${untouched}/translate`, 'POST', selection(openai)))
-      .status,
-    503,
+    (
+      await fetch(`${origin}/api/articles/${untouched}/translate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(selection(openai)),
+      })
+    ).status,
+    401,
   );
   assert.equal(
     (
@@ -319,7 +340,7 @@ try {
   origin = await start();
   assert.equal((await configured()).body.provider, 'claude');
   report.checks.push(
-    'provider-specific encrypted credentials, browser isolation, unsupported-model rejection, restart recovery',
+    'provider-specific encrypted credentials, account settings shared across devices, unsupported-model rejection, restart recovery',
   );
   const translated = await a(
     `articles/${untouched}/translate`,
@@ -366,12 +387,9 @@ try {
   credentialFailure = false;
   const waiting = await a(`automatic-publications/${jobId}`);
   assert.equal(waiting.body.waitingForCredentials, true);
-  // Any browser may resume, but only with a translation setting of its own.
-  const keyless = await b(`automatic-publications/${jobId}/resume`, 'POST');
-  assert.equal(keyless.status, 503);
-  assert.equal(keyless.body.code, 'TRANSLATION_NOT_CONFIGURED');
+  // A second device signed into the same administrator uses the same settings.
   assert.equal(
-    (await a(`automatic-publications/${jobId}/resume`, 'POST')).status,
+    (await b(`automatic-publications/${jobId}/resume`, 'POST')).status,
     202,
   );
   await app.get(AutomaticPublicationService).tick();

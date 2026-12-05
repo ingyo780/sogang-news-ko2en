@@ -185,12 +185,16 @@ enum AutomaticPublicationState {
 
 model AutomaticPublicationBatch {
   id        String @id @db.Uuid
+  accountId String? @db.Uuid
+  account   AdminAccount? @relation(fields: [accountId], references: [id])
   sessionId String? @db.VarChar(64)
   credentialId String? @db.Uuid
   translationProvider String? @db.VarChar(20)
   translationModel String? @db.VarChar(100)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   items     AutomaticPublicationItem[]
+
+  @@index([accountId, createdAt])
 }
 
 model AutomaticPublicationItem {
@@ -231,9 +235,11 @@ model ArticleImage {
 
 model TranslationSession {
   id                 String                  @id @db.VarChar(64)
+  accountId          String?                 @unique @db.Uuid
+  account            AdminAccount?           @relation(fields: [accountId], references: [id])
   activeCredentialId String?                 @db.Uuid
   activeModel        String?                 @db.VarChar(100)
-  expiresAt          DateTime                @db.Timestamptz(3)
+  expiresAt          DateTime?               @db.Timestamptz(3)
   credentials        TranslationCredential[]
 }
 
@@ -244,9 +250,65 @@ model TranslationCredential {
   provider     String             @db.VarChar(20)
   encryptedKey String
   models       Json
-  expiresAt    DateTime           @db.Timestamptz(3)
+  expiresAt    DateTime?          @db.Timestamptz(3)
   createdAt    DateTime           @default(now()) @db.Timestamptz(3)
 
   @@index([sessionId, provider, createdAt])
   @@index([expiresAt])
+}
+
+model AdminAccount {
+  id                   String @id @db.Uuid
+  username             String @unique @db.VarChar(64)
+  passwordHash         String
+  credentialVersion    Int @default(0)
+  loginAttempts        Int @default(0)
+  loginWindowStartedAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
+  sessions             AdminSession[]
+  translationWorkspace TranslationSession?
+  automaticBatches     AutomaticPublicationBatch[]
+  activity             AuditLog[]
+  usage                TranslationUsage[]
+}
+
+model AdminSession {
+  tokenHash         String @id @db.VarChar(64)
+  accountId         String @db.Uuid
+  account           AdminAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  credentialVersion Int
+  expiresAt         DateTime @db.Timestamptz(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([accountId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id            String @id @default(uuid()) @db.Uuid
+  accountId     String @db.Uuid
+  account       AdminAccount @relation(fields: [accountId], references: [id])
+  actorUsername String @db.VarChar(64)
+  action        String @db.VarChar(64)
+  objectId      String? @db.VarChar(100)
+  details       Json @default("{}")
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([accountId, createdAt])
+}
+
+model TranslationUsage {
+  id           String @id @default(uuid()) @db.Uuid
+  accountId    String @db.Uuid
+  account      AdminAccount @relation(fields: [accountId], references: [id])
+  articleId    String? @db.Uuid
+  credentialId String @db.Uuid
+  provider     String @db.VarChar(20)
+  model        String @db.VarChar(100)
+  httpStatus   Int
+  tokens       Json @default("{}")
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([accountId, createdAt])
 }

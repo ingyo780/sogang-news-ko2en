@@ -4,6 +4,8 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import type { TranslationProviders } from './translation-provider.js';
 import { TranslationSettingsService } from './translation-settings.service.js';
 
+const accountId = '00000000-0000-4000-8000-000000000001';
+const otherAccountId = '00000000-0000-4000-8000-000000000002';
 const apiKey = 'private-fixture-api-key';
 const model = 'gemini-4-hydrogen';
 const encryptionKey = Buffer.alloc(32, 7).toString('base64');
@@ -14,7 +16,7 @@ type Credential = {
   provider: string;
   encryptedKey: string;
   models: unknown;
-  expiresAt: Date;
+  expiresAt: Date | null;
   createdAt: Date;
 };
 
@@ -41,7 +43,7 @@ function setup(readKey: () => string | undefined = () => encryptionKey) {
             .filter(
               (entry) =>
                 entry.sessionId === where.id &&
-                entry.expiresAt > new Date() &&
+                (!entry.expiresAt || entry.expiresAt > new Date()) &&
                 entry.encryptedKey !== '',
             )
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
@@ -94,10 +96,10 @@ function setup(readKey: () => string | undefined = () => encryptionKey) {
 }
 
 describe('translation credential settings', () => {
-  it('stores only ciphertext and decrypts the key for the browser that connected it', async () => {
+  it('stores only ciphertext and decrypts the key for the account that connected it', async () => {
     const { service, credentials } = setup();
-    const { token, config } = await service.connect(
-      undefined,
+    const config = await service.connect(
+      '00000000-0000-4000-8000-000000000001',
       'gemini',
       apiKey,
     );
@@ -107,19 +109,23 @@ describe('translation credential settings', () => {
     expect(JSON.stringify(credentials)).not.toContain(apiKey);
     expect(JSON.stringify(config)).not.toContain(apiKey);
     await expect(
-      service.resolve(token, credentialId, model),
+      service.resolve(accountId, credentialId, model),
     ).resolves.toMatchObject({ provider: 'gemini', model, apiKey });
   });
 
-  it("rejects another browser's credential reference", async () => {
+  it("rejects another account's credential reference", async () => {
     const { service } = setup();
-    const owner = await service.connect(undefined, 'gemini', apiKey);
-    const other = await service.connect(undefined, 'gemini', 'another-api-key');
-    const credentialId = owner.config.providers.find(
+    const owner = await service.connect(
+      '00000000-0000-4000-8000-000000000001',
+      'gemini',
+      apiKey,
+    );
+    await service.connect(otherAccountId, 'gemini', 'another-api-key');
+    const credentialId = owner.providers.find(
       (provider) => provider.id === 'gemini',
     )!.credentialId!;
     await expect(
-      service.resolve(other.token, credentialId, model),
+      service.resolve(otherAccountId, credentialId, model),
     ).rejects.toMatchObject({
       response: { code: 'TRANSLATION_NOT_CONFIGURED' },
     });
@@ -127,8 +133,8 @@ describe('translation credential settings', () => {
 
   it('refuses a disconnected key and a model the key cannot use', async () => {
     const { service } = setup();
-    const { token, config } = await service.connect(
-      undefined,
+    const config = await service.connect(
+      '00000000-0000-4000-8000-000000000001',
       'gemini',
       apiKey,
     );
@@ -136,12 +142,12 @@ describe('translation credential settings', () => {
       (provider) => provider.id === 'gemini',
     )!.credentialId!;
     await expect(
-      service.apply(token, credentialId, 'unlisted-model'),
+      service.apply(accountId, credentialId, 'unlisted-model'),
     ).rejects.toMatchObject({
       response: { code: 'TRANSLATION_MODEL_UNAVAILABLE' },
     });
-    await service.apply(token, credentialId, model);
-    await service.disconnect(token, 'gemini');
+    await service.apply(accountId, credentialId, model);
+    await service.disconnect(accountId, 'gemini');
     await expect(service.forJob(credentialId, model)).rejects.toMatchObject({
       response: { code: 'TRANSLATION_CREDENTIAL_EXPIRED' },
     });
@@ -152,11 +158,11 @@ describe('translation credential settings', () => {
     const { service } = setup(() =>
       ++attempts === 1 ? 'too-short' : encryptionKey,
     );
-    await expect(service.connect(undefined, 'gemini', apiKey)).rejects.toThrow(
-      '32-byte',
-    );
     await expect(
-      service.connect(undefined, 'gemini', apiKey),
-    ).resolves.toMatchObject({ config: { providers: expect.any(Array) } });
+      service.connect('00000000-0000-4000-8000-000000000001', 'gemini', apiKey),
+    ).rejects.toThrow('32-byte');
+    await expect(
+      service.connect('00000000-0000-4000-8000-000000000001', 'gemini', apiKey),
+    ).resolves.toMatchObject({ providers: expect.any(Array) });
   });
 });

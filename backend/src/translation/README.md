@@ -16,7 +16,7 @@
 
 백엔드에서 `npm ci`와 `npx prisma migrate deploy`를 실행하고 서버를 재시작합니다. 수집 화면에서 서비스를 선택하고 해당 서비스의 키로 `키 확인·모델 불러오기`를 실행합니다. 모델 선택 후 `설정 적용`을 누르면 새 번역·재번역·자동 게시에 적용합니다. 키 확인은 모델 목록만 조회하므로 실제 생성 성공·잔액을 보장하지 않습니다.
 
-브라우저에는 HttpOnly·SameSite=Strict 세션 쿠키만 두고 키는 AES-256-GCM으로 암호화해 DB에 보관합니다. 키는 24시간 후 사용이 만료되고 최대 10분 내 만료된 암호문을 비웁니다. 브라우저 세션은 7일 유지합니다. 키 원문은 설정 응답·기사·URL·브라우저 저장소·오류에 포함하지 않습니다. 서비스별 연결을 따로 보관하며 연결 해제 시 해당 브라우저의 해당 서비스 키를 모두 폐기합니다. 이미 요청한 번역은 마칠 수 있지만 남은 요청은 중단합니다.
+로그인에는 HttpOnly·SameSite=Strict 쿠키를 사용하며 세션은 12시간 유지합니다. 번역 키는 관리자 계정에 연결해 AES-256-GCM으로 암호화하여 DB에 보관합니다. 로그아웃·다른 PC 접속·로그인 만료 후에도 키와 모델 설정은 유지되며 명시적으로 연결 해제할 때 폐기합니다. 키 원문은 설정 응답·기사·URL·브라우저 저장소·오류에 포함하지 않습니다. 서비스별 연결을 따로 보관하며 연결 해제 시 해당 계정의 해당 서비스 키를 모두 폐기합니다. 이미 요청한 번역은 마칠 수 있지만 남은 요청은 중단합니다.
 
 운영 환경은 `TRANSLATION_ENCRYPTION_KEY`에 임의의 32바이트를 Base64로 인코딩한 값을 설정하고 HTTPS로 서비스해야 합니다. 개발 환경은 `STORAGE_ROOT/.secrets/translation.key`를 처음 연결할 때 생성합니다. DB와 별도로 보관하고 재시작·다중 인스턴스·복구 시 동일한 암호화 키를 유지하세요. 키를 바꾸면 기존 연결을 복호화할 수 없어 재연결해야 합니다. 운영 쿠키는 Secure 속성을 사용합니다.
 
@@ -35,10 +35,10 @@ ANTHROPIC_API_KEY=your_anthropic_api_key
 
 | API | 응답 |
 | --- | --- |
-| `GET /api/translation/config` | 현재 브라우저의 `{configured, provider, model, credentialId, expiresAt, providers}`. 키 값은 포함하지 않음, no-store |
-| `POST /api/translation/credentials` | `{provider: openai/gemini/claude, apiKey}`. 키 확인·지원 모델 조회, 세션 쿠키 설정 |
-| `PATCH /api/translation/config` | `{credentialId, model}`. 현재 브라우저 소유의 유효한 키·지원 모델만 적용 |
-| `DELETE /api/translation/credentials/:provider` | 현재 브라우저에서 해당 서비스 연결 해제 |
+| `GET /api/translation/config` | 현재 관리자 계정의 `{configured, provider, model, credentialId, expiresAt, providers}`. 키 값은 포함하지 않음, no-store |
+| `POST /api/translation/credentials` | `{provider: openai/gemini/claude, apiKey}`. 키 확인·지원 모델 조회, 계정에 암호화해 저장 |
+| `PATCH /api/translation/config` | `{credentialId, model}`. 현재 관리자 계정 소유의 유효한 키·지원 모델만 적용 |
+| `DELETE /api/translation/credentials/:provider` | 현재 관리자 계정에서 해당 서비스 연결 해제 |
 | `POST /api/articles/:id/translate` | 저장된 기사. `{instructions?, expectedUpdatedAt?, translationCredentialId?, translationModel?}`. 키 참조와 모델은 함께 전달하며 생략 시 현재 설정 사용 |
 | `GET /api/articles/:id` | 저장된 원문·영문·캡션 조회 |
 
@@ -70,7 +70,7 @@ npm run lint
 
 모의 응답 테스트는 API를 호출하지 않고 응답 검증·상태 변경·공식 영문 부서명 전달·DB 저장 실패 처리를 확인합니다.
 
-`npm run verify:api-model`은 유료 호출 없이 별도 임시 DB·실제 HTTP로 세션 분리·암호화·재시작 복구·자동 게시 재개를 확인합니다. `.env`에 `OPENAI_API_KEY`, `GEMINI_API_KEY`를 설정하고 `npm run verify:api-model:live`를 실행하면 각 서비스에 짧은 기사 1건(제목·본문·사진 설명)을 실제 번역하고 저장을 검증합니다. 개발 기사와 실제 게시물은 변경하지 않고 임시 DB·암호화 키 파일을 정리합니다. Claude는 별도 키 없이 모의 응답으로 검증합니다. 결과는 `backend/work/api-model-verification[-live].json`에 저장합니다.
+`npm run verify:api-model`은 유료 호출 없이 별도 임시 DB·실제 HTTP로 계정 설정 공유·암호화·재시작 복구·자동 게시 재개를 확인합니다. `.env`에 `OPENAI_API_KEY`, `GEMINI_API_KEY`를 설정하고 `npm run verify:api-model:live`를 실행하면 각 서비스에 짧은 기사 1건(제목·본문·사진 설명)을 실제 번역하고 저장을 검증합니다. 개발 기사와 실제 게시물은 변경하지 않고 임시 DB·암호화 키 파일을 정리합니다. Claude는 별도 키 없이 모의 응답으로 검증합니다. 결과는 `backend/work/api-model-verification[-live].json`에 저장합니다.
 
 실제 기사 여러 건을 별도 PostgreSQL DB에서 수집·이미지 다운로드·번역·저장까지 검증하려면 다음을 실행합니다. **실제 API 비용이 발생합니다.** 기본값은 뉴스·인물·연구 성과 및 기존 실패 사례를 포함한 기사 8건을 Gemini와 OpenAI로 각각 번역합니다. 개발 DB의 기사·이미지 불변성을 확인하고 임시 DB·파일을 정리하며 WordPress에는 게시하지 않습니다.
 

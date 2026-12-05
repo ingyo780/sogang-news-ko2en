@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Real HTTP + isolated PostgreSQL + in-memory LLM and WordPress providers.
 // No paid API requests, real publishing, or changes to development articles.
 import assert from 'node:assert/strict';
@@ -163,12 +164,16 @@ try {
   const origin = await app.getUrl();
   const automatic = app.get(AutomaticPublicationService);
   const publication = app.get(PublicationService);
+  const cookie = await loginAdministrator(origin);
   async function api(route, method = 'GET', body) {
     const response = await fetch(`${origin}/api/${route}`, {
       method,
+      headers: {
+        Cookie: cookie,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
       ...(body
         ? {
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           }
         : {}),
