@@ -5,7 +5,8 @@ import { useAuth } from "../auth/useAuth";
 import { asApiError } from "../utils/apiError";
 
 export default function LoginPage() {
-  const { user, loading, setUser, error: connectionError } = useAuth();
+  const { user, loading, waiting, setUser, error: connectionError } =
+    useAuth();
   const location = useLocation();
   const from: unknown = location.state?.from;
   const destination =
@@ -88,10 +89,17 @@ export default function LoginPage() {
               {visible ? "숨기기" : "보기"}
             </button>
           </div>
-          {(error || connectionError) && (
+          {error || connectionError ? (
             <p className="error" role="alert">
               {error || connectionError}
             </p>
+          ) : (
+            waiting && (
+              <p role="status">
+                서버가 시작되기를 기다리고 있습니다. 잠시 후 로그인할 수
+                있습니다.
+              </p>
+            )
           )}
           <button
             className="auth-submit"

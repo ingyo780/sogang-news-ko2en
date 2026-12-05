@@ -20,6 +20,13 @@ export async function request<T>(
     );
   }
   const body: unknown = await response.json().catch(() => null);
+  // 프록시가 백엔드에 닿지 못하면 내용 없는 502·503·504를 돌려준다 (백엔드 시작·재시작 중).
+  if (body === null && [502, 503, 504].includes(response.status))
+    throw new ApiError(
+      "SERVER_UNAVAILABLE",
+      "서버에 연결할 수 없습니다. 서버가 시작 중이면 잠시 후 다시 시도해 주세요.",
+      response.status,
+    );
   if (!response.ok) {
     if (
       startedVersion === authenticationVersion &&

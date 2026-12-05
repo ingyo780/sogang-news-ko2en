@@ -339,7 +339,11 @@ register(
 );
 
 export function getErrorGuide(code: string, context: ErrorContext): ErrorGuide {
-  if (code === "NETWORK_ERROR" || code === "RESPONSE_INVALID") {
+  if (
+    code === "NETWORK_ERROR" ||
+    code === "SERVER_UNAVAILABLE" ||
+    code === "RESPONSE_INVALID"
+  ) {
     if (context === "collection")
       return guide(
         "서버 연결을 확인해 주세요",
