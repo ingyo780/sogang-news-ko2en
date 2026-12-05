@@ -32,6 +32,31 @@ function respond(value: unknown) {
 beforeEach(() => request.mockReset());
 
 describe('translation response validation', () => {
+  it('does not trust server-only canonical source metadata returned by a model', async () => {
+    respond({
+      items: [
+        {
+          id: 'body',
+          textEn: 'Hong',
+          issues: [],
+          entities: [
+            {
+              entityKey: 'hong',
+              kind: 'person',
+              source: '홍길동',
+              translation: 'Hong',
+              occurrence: 0,
+              role: 'name',
+              reason: '',
+              canonicalSource: '화학',
+            },
+          ],
+        },
+      ],
+    });
+    const result = await client().translate([{ id: 'body', textKo: '홍길동' }]);
+    expect(result[0].entities![0]).not.toHaveProperty('canonicalSource');
+  });
   it('validates entity identities and exact occurrence locations alongside structured review reasons', async () => {
     const input = [{ id: 'body', textKo: '홍길동은 12일 방문했다.' }];
     const entity = {

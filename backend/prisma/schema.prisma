@@ -51,6 +51,7 @@ model Article {
   images                  ArticleImage[]
   publication             Publication?
   collectionHistory       CollectionHistory?
+  automaticPublications   AutomaticPublicationItem[]
 
   @@index([status, id])
   @@index([category, status, id])
@@ -80,6 +81,7 @@ model CollectionBatch {
   startDate          String @db.VarChar(10)
   endDate            String @db.VarChar(10)
   categories         ArticleCategory[]
+  autoCollect        Boolean @default(false)
   state              CollectionBatchState @default(DISCOVERING)
   scanCategory       Int @default(0)
   scanPage           Int @default(1)
@@ -142,6 +144,7 @@ model Publication {
   article        Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
   targetUrl      String           @db.VarChar(2048)
   state          PublicationState @default(QUEUED)
+  reviewMode     PublicationReviewMode @default(MANUAL)
   phase          String           @default("QUEUED") @db.VarChar(30)
   snapshot       Json
   snapshotHash   String           @db.VarChar(64)
@@ -159,6 +162,47 @@ model Publication {
   createdAt      DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
 
+  @@index([state, createdAt])
+}
+
+enum PublicationReviewMode {
+  MANUAL
+  SKIPPED
+}
+
+enum AutomaticPublicationState {
+  QUEUED
+  RUNNING
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  UNKNOWN
+}
+
+model AutomaticPublicationBatch {
+  id        String @id @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  items     AutomaticPublicationItem[]
+}
+
+model AutomaticPublicationItem {
+  id                String @id @default(uuid()) @db.Uuid
+  batchId           String @db.Uuid
+  batch             AutomaticPublicationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  articleId         String @db.Uuid
+  article           Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  position          Int
+  expectedUpdatedAt DateTime @db.Timestamptz(3)
+  contentVersion    Int
+  state             AutomaticPublicationState @default(QUEUED)
+  owner             String? @db.Uuid
+  leaseUntil        DateTime? @db.Timestamptz(3)
+  errorCode         String? @db.VarChar(100)
+  errorMessage      String? @db.VarChar(500)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([batchId, articleId])
   @@index([state, createdAt])
 }
 

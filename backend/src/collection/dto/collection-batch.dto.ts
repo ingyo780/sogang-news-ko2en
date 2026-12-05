@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsString,
@@ -20,12 +21,16 @@ export class CreateCollectionBatchDto {
   @IsUUID() requestId!: string;
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate!: string;
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) endDate!: string;
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(3)
   @ArrayUnique()
   @IsIn(articleCategories, { each: true })
-  categories!: KnownCategory[];
+  categories?: KnownCategory[];
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsBoolean()
+  autoCollect?: boolean;
 }
 export class SelectCollectionItemsDto {
   @ValidateIf((_, value: unknown) => value !== undefined)

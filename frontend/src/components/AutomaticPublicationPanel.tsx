@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  createAutomaticPublication,
+  getAutomaticPublication,
+} from "../api/articles";
+import type { AutomaticPublicationBatch } from "../types";
+import { asApiError } from "../utils/apiError";
+import type { ApiError } from "../utils/apiError";
+import ErrorNotice from "./ErrorNotice";
+
+const storageKey = "sogang.automatic-publication.v1";
+type Request = { requestId: string; articleIds: string[] };
+function loadRequest(): Request | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    const isId = (id: unknown) =>
+      typeof id === "string" &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+    return isId(value?.requestId) &&
+      Array.isArray(value.articleIds) &&
+      value.articleIds.length > 0 &&
+      value.articleIds.every(isId)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+const labels = {
+  QUEUED: "대기",
+  RUNNING: "번역·게시 준비 중",
+  PUBLISHING: "게시 중",
+  PUBLISHED: "게시 완료",
+  FAILED: "실패",
+  UNKNOWN: "게시 결과 확인 필요",
+};
+
+export default function AutomaticPublicationPanel({
+  articleIds,
+  disabled,
+  onComplete,
+}: {
+  articleIds: string[];
+  disabled: boolean;
+  onComplete: () => void;
+}) {
+  const [request, setRequest] = useState(loadRequest);
+  const [job, setJob] = useState<AutomaticPublicationBatch | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [tick, setTick] = useState(0);
+  const notified = useRef("");
+  const submitting = useRef(false);
+  const running = !!request && !job?.completed && !error;
+  const pending = !!request && !job?.completed;
+
+  useEffect(() => {
+    if (!request) return;
+    let active = true;
+    let timer: number | undefined;
+    let registered = false;
+    async function poll() {
+      try {
+        let value: AutomaticPublicationBatch;
+        if (registered)
+          value = await getAutomaticPublication(request!.requestId);
+        else {
+          try {
+            value = await getAutomaticPublication(request!.requestId);
+          } catch (cause) {
+            if (asApiError(cause).status !== 404) throw cause;
+            value = await createAutomaticPublication(request!);
+          }
+        }
+        registered = true;
+        if (!active) return;
+        setJob(value);
+        setError(null);
+        submitting.current = false;
+        if (!value.completed) timer = window.setTimeout(poll, 1500);
+        else if (notified.current !== value.id) {
+          notified.current = value.id;
+          onComplete();
+        }
+      } catch (cause) {
+        if (active) {
+          setError(asApiError(cause));
+          submitting.current = false;
+        }
+      }
+    }
+    void poll();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [request, tick, onComplete]);
+
+  function start() {
+    if (!articleIds.length || submitting.current || running) return;
+    submitting.current = true;
+    const value = { requestId: crypto.randomUUID(), articleIds };
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(value));
+    } catch {
+      /* Server retains accepted jobs. */
+    }
+    setError(null);
+    setJob(null);
+    setRequest(value);
+  }
+  const published =
+    job?.items.filter((item) => item.state === "PUBLISHED").length ?? 0;
+  const failed =
+    job?.items.filter((item) => ["FAILED", "UNKNOWN"].includes(item.state))
+      .length ?? 0;
+  return (
+    <div className="automatic-publication">
+      <button
+        className="automatic-publish-button"
+        disabled={running || (!pending && disabled)}
+        onClick={
+          pending
+            ? () => {
+                setError(null);
+                setTick((value) => value + 1);
+              }
+            : start
+        }
+      >
+        {running
+          ? "번역 및 즉시 게시 진행 중…"
+          : pending
+            ? "자동 게시 진행 상태 다시 조회"
+            : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
+      </button>
+      <p className="hint">
+        사람의 검증 없이 번역 후 게시합니다. 이미 번역된 기사는 현재 번역을
+        사용합니다.
+      </p>
+      {job && (
+        <div role="status" aria-live="polite">
+          {job.items.length}건 중 게시 완료 {published}건
+          {failed ? ` · 실패·확인 필요 ${failed}건` : ""}
+          {job.completed ? " · 작업 종료" : ""}
+        </div>
+      )}
+      {error && (
+        <ErrorNotice
+          error={error}
+          context="publication"
+          onRetry={() => {
+            setError(null);
+            setTick((value) => value + 1);
+          }}
+          onRefresh={() => {
+            setError(null);
+            setTick((value) => value + 1);
+          }}
+          onCheckPublication={() => {
+            setError(null);
+            setTick((value) => value + 1);
+          }}
+        />
+      )}
+      {job && (
+        <ul className="automatic-publication-results">
+          {job.items.map((item) => (
+            <li key={item.articleId}>
+              <strong>{item.title}</strong>
+              <span>{labels[item.state]}</span>
+              {item.error && <p className="error">{item.error.message}</p>}
+              {item.publishedUrl && (
+                <a href={item.publishedUrl} target="_blank" rel="noreferrer">
+                  게시된 기사 보기
+                </a>
+              )}
+              {["FAILED", "UNKNOWN"].includes(item.state) && (
+                <a href={`/translate?ids=${item.articleId}`}>기사 확인</a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

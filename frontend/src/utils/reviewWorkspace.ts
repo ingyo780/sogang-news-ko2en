@@ -3,7 +3,10 @@ import type { ReviewEdits } from "../api/articles";
 import {
   applyEntityChanges,
   entityReviewErrors,
+  entityReviewChecks,
 } from "../../../backend/src/review/entity-operations.ts";
+import { publicationReviewChecks } from "../../../backend/src/review/review-checks.ts";
+import type { ReviewCheck } from "../../../backend/src/review/review-checks.ts";
 
 export interface ReviewDraft {
   texts: Record<string, string>;
@@ -199,4 +202,65 @@ export function draftReviewErrors(article: Article, draft: ReviewDraft) {
     draft.entities,
     article.reviewIssues,
   );
+}
+
+export function draftReviewChecks(
+  article: Article,
+  draft: ReviewDraft,
+): ReviewCheck[] {
+  const working = draftArticle(article, draft);
+  return [
+    ...publicationReviewChecks(working),
+    ...entityReviewChecks(
+      reviewItems(working),
+      draft.entities,
+      working.reviewIssues,
+    ),
+  ];
+}
+
+export function reviewProgress(
+  article: Article,
+  draft: ReviewDraft,
+  checks = draftReviewChecks(article, draft),
+) {
+  const failures = checks.filter((check) => !check.resolved);
+  const independent = checks.filter(
+    (check) =>
+      !article.reviewIssues.some((issue) => issue.id === check.issueId),
+  );
+  const approved =
+    [
+      "APPROVED",
+      "PUBLISHING",
+      "PUBLISHED",
+      "UPLOAD_FAILED",
+      "UPLOAD_UNKNOWN",
+    ].includes(article.status) &&
+    article.reviewedVersion === article.contentVersion &&
+    !!article.reviewedAt &&
+    article.reviewIssues.every((issue) => draft.resolved.includes(issue.id)) &&
+    !isDraftDirty(article, draft) &&
+    !failures.length;
+  return {
+    approved,
+    failures,
+    total: article.reviewIssues.length + independent.length + 1,
+    resolved:
+      article.reviewIssues.filter(
+        (issue) =>
+          draft.resolved.includes(issue.id) &&
+          !failures.some((check) => check.issueId === issue.id),
+      ).length +
+      independent.filter((check) => check.resolved).length +
+      (approved ? 1 : 0),
+  };
+}
+
+// Completion never changes the visible confirmations until approval succeeds.
+export function completionDraft(
+  article: Article,
+  draft: ReviewDraft,
+): ReviewDraft {
+  return { ...draft, resolved: article.reviewIssues.map((issue) => issue.id) };
 }

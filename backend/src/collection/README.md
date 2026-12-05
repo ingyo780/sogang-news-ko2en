@@ -4,6 +4,8 @@
 
 ## 실행과 기존 데이터
 
+원문 편집기에 남은 `file:` 이미지 태그는 `LOCAL_IMAGE_REFERENCE_SKIPPED` 경고와 함께 제외하고, 정상 업로드 이미지·캡션·본문은 계속 추출합니다. 작성자의 로컬 파일에 접근하거나 내려받지 않습니다. 다른 비지원 주소나 실제 업로드 이미지의 다운로드 실패는 기존대로 오류 처리합니다. 경고와 원문 HTML은 수집 원문 기록에 보관합니다.
+
 백엔드에서 `npm run db:deploy`로 스키마를 적용합니다. 이 명령은 `scripts/backfill-categories.mjs`도 실행합니다. 보관된 원문 JSON과 기사 URL이 일치할 때만 분류를 복원하며 본문·번역·상태·검토 버전·`updatedAt`은 변경하지 않습니다. 자료가 없거나 잘못된 기사는 `UNKNOWN`으로 유지하고 검토 화면에서 확인합니다.
 
 ## 공개 목록
@@ -16,7 +18,7 @@
 
 | API | 동작 |
 | --- | --- |
-| `POST /api/collection/batches` | `{requestId: UUID, startDate: YYYY-MM-DD, endDate: YYYY-MM-DD, categories: [NEWS, PEOPLE, RESEARCH]}`. 대상 조회 작업 등록, 202 |
+| `POST /api/collection/batches` | `{requestId: UUID, startDate: YYYY-MM-DD, endDate: YYYY-MM-DD, autoCollect: true}`. 전체 분류 조회·추출 작업 등록, 202. `categories` 생략 시 전체 분류. 기존 수동 API는 `autoCollect` 생략 시 조회 후 READY에서 대기 |
 | `GET /api/collection/batches` | 최근 20개 작업 |
 | `GET /api/collection/batches/:id?limit=30&after=원문ID` | 상태·전체 건수·기사별 결과·현재 저장 상태. 최대 100건, `nextCursor` 제공 |
 | `POST /api/collection/batches/:id/start` | `{}`는 전체 대기 대상, `{sourceIds: [...]}`는 선택 대상 추출, 202 |
@@ -28,9 +30,9 @@
 
 ## 진행과 복구
 
-`CollectionBatch`와 `CollectionBatchItem`에 진행을 보관합니다. `DISCOVERING → READY → COLLECTING → COMPLETED/PARTIAL`, 오류는 `FAILED`, 사용자 중단은 `CANCELLED`입니다. 페이지 결과와 다음 페이지 위치는 한 트랜잭션으로 저장합니다. 서버가 1초마다 작업을 처리하며 180초 실행권과 15초 갱신을 사용합니다. 만료되면 새 실행이 이어받고 저장된 기사를 재사용합니다. 진행 변경 시 소유자를 확인하고 DB 행을 잠가 이전 실행의 쓰기를 차단합니다.
+`CollectionBatch`와 `CollectionBatchItem`에 진행을 보관합니다. 수집 화면은 `autoCollect: true`로 요청해 `DISCOVERING → COLLECTING → COMPLETED/PARTIAL`을 자동 진행합니다. 기존 수동 API는 `READY` 선택 단계를 유지합니다. 오류는 `FAILED`, 사용자 중단은 `CANCELLED`입니다. 페이지 결과와 다음 페이지 위치는 한 트랜잭션으로 저장합니다. 서버가 1초마다 작업을 처리하며 180초 실행권과 15초 갱신을 사용합니다. 만료되면 새 실행이 이어받고 저장된 기사를 재사용합니다. 진행 변경 시 소유자를 확인하고 DB 행을 잠가 이전 실행의 쓰기를 차단합니다.
 
-브라우저는 작업 ID·조건·수집 방식을 보관하고 서버에서 최신 상태를 다시 조회합니다. 브라우저 저장소가 없어도 최근 작업에서 열 수 있습니다. 전체 결과는 DB 수집 이력에 남고 현재 작업 목록에는 선택한 완료 기사를 최대 100건씩 추가합니다.
+브라우저는 현재 작업 ID·기간을 보관하고 다시 열면 서버에서 진행을 조회합니다. 화면은 시작일·종료일과 수집 버튼, 진행·실패 정보만 표시합니다. 완료되면 모든 결과 페이지를 읽어 성공 기사를 작업 목록에 중복 없이 자동 추가·선택합니다. 목록 복원과 검증 화면 전달에도 100건 제한을 두지 않습니다. 전체 결과는 DB 수집 이력에 남습니다.
 
 ## 검증
 

@@ -69,6 +69,8 @@ export function toReviewEntities(value: unknown): ReviewEntity[] {
       typeof item.source === 'string' &&
       (item.canonicalEn === null || typeof item.canonicalEn === 'string') &&
       typeof item.confirmed === 'boolean' &&
+      (item.officialSource === undefined ||
+        typeof item.officialSource === 'string') &&
       Array.isArray(item.occurrences) &&
       item.occurrences.every((entry: unknown) => {
         if (!entry || typeof entry !== 'object') return false;

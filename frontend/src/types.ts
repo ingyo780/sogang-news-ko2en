@@ -114,6 +114,7 @@ export interface CollectionBatch extends CollectionBatchSummary {
 export interface Publication {
   articleId: string;
   state: "QUEUED" | "RUNNING" | "PUBLISHED" | "FAILED" | "UNKNOWN";
+  reviewMode: "MANUAL" | "SKIPPED";
   phase: string;
   attempts: number;
   uploadedImages: number;
@@ -123,6 +124,21 @@ export interface Publication {
   publishedAt: string | null;
   error: { code: string; message: string } | null;
   completedAt?: string | null;
+}
+
+export interface AutomaticPublicationBatch {
+  id: string;
+  reviewMode: "SKIPPED";
+  createdAt: string;
+  completed: boolean;
+  items: {
+    articleId: string;
+    title: string;
+    state:
+      "QUEUED" | "RUNNING" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "UNKNOWN";
+    publishedUrl: string | null;
+    error: { code: string; message: string | null } | null;
+  }[];
 }
 
 export interface CollectionHistoryItem {

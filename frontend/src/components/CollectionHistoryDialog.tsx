@@ -96,6 +96,17 @@ export default function CollectionHistoryDialog({
   const choices = Object.values(selected).filter(
     (article) => !existingIds.includes(article.id),
   );
+  const selectable = items.filter(
+    (item) => !existingIds.includes(item.article.id),
+  );
+  function selectAll() {
+    setSelected((old) => {
+      const next = { ...old };
+      for (const { article } of selectable)
+        next[article.id] = { ...article, collectionOrigin: "database" };
+      return next;
+    });
+  }
   return (
     <WorkspaceDialog title="수집 이력" wide onClose={onClose}>
       <p className="hint">
@@ -157,6 +168,27 @@ export default function CollectionHistoryDialog({
           }}
         />
       )}
+      <div className="history-actions">
+        {after && (
+          <button disabled={loading} onClick={more}>
+            더 보기
+          </button>
+        )}
+        <button
+          disabled={loading || !selectable.length}
+          title="현재 불러온 기사 중 작업 목록에 없는 기사를 모두 선택합니다."
+          onClick={selectAll}
+        >
+          전체 선택
+        </button>
+        <button
+          className="primary-button"
+          disabled={!choices.length || loading}
+          onClick={() => onAdd(choices)}
+        >
+          작업 목록에 추가 ({choices.length}건)
+        </button>
+      </div>
       <ul className="history-list">
         {items.map((item) => {
           const article = item.article;
@@ -216,31 +248,6 @@ export default function CollectionHistoryDialog({
         <p className="empty-state">조건에 맞는 수집 이력이 없습니다.</p>
       )}
       {loading && <p role="status">이력을 불러오는 중…</p>}
-      {after && (
-        <button disabled={loading} onClick={more}>
-          더 보기
-        </button>
-      )}
-      {choices.length + existingIds.length > 100 && (
-        <p className="error">
-          작업 목록은 최대 100건입니다. 선택을 줄이거나 현재 작업 목록에서
-          기사를 제외하세요.
-        </p>
-      )}
-      <div className="dialog-actions">
-        <button onClick={onClose}>닫기</button>
-        <button
-          className="primary-button"
-          disabled={
-            !choices.length ||
-            loading ||
-            choices.length + existingIds.length > 100
-          }
-          onClick={() => onAdd(choices)}
-        >
-          작업 목록에 추가 ({choices.length}건)
-        </button>
-      </div>
     </WorkspaceDialog>
   );
 }

@@ -18,6 +18,7 @@ import { isContentBlocks } from './validation/content-blocks.validator.js';
 import type { UpdateSourceDateDto } from './dto/update-source-date.dto.js';
 import type { UpdateCategoryDto } from './dto/update-category.dto.js';
 import { sourcePublicationDate } from '../publication/publication-content.js';
+import { toReviewIssues } from './validation/review-issues.validator.js';
 import {
   articleSegments,
   readArticleReview,
@@ -350,6 +351,16 @@ export class ArticlesService {
       });
     }
     return toArticle(article, this.publicBaseUrl);
+  }
+
+  async storedReviewIssueIds(id: string): Promise<Set<string>> {
+    const record = await this.prisma.article.findUnique({
+      where: { id },
+      select: { reviewIssues: true },
+    });
+    return new Set(
+      toReviewIssues(record?.reviewIssues).map((issue) => issue.id),
+    );
   }
 
   async updateCategory(

@@ -2,6 +2,10 @@ import { ConflictException } from '@nestjs/common';
 import { isContentBlocks } from '../articles/validation/content-blocks.validator.js';
 import type { PublicationSnapshot, MediaMap } from './publication.types.js';
 import { knownCategory } from '../articles/article-category.js';
+import {
+  publicationContentChecks,
+  sourceDateCheck,
+} from '../review/review-checks.js';
 
 interface SourceArticle {
   category?: string;
@@ -21,23 +25,14 @@ interface SourceArticle {
 export function sourcePublicationDate(
   snapshot: Pick<PublicationSnapshot, 'sourceRegisteredAt'>,
 ): string {
-  if (!snapshot.sourceRegisteredAt)
+  const check = sourceDateCheck(snapshot.sourceRegisteredAt);
+  if (!check.resolved)
     throw new ConflictException({
-      code: 'SOURCE_PUBLICATION_DATE_MISSING',
-      message: '한국어 원문의 게시일을 확인한 뒤 게시해 주세요.',
+      code: check.code,
+      message: check.message,
+      checks: [check],
     });
-  const date = new Date(snapshot.sourceRegisteredAt);
-  if (!Number.isFinite(date.getTime()))
-    throw new ConflictException({
-      code: 'SOURCE_PUBLICATION_DATE_INVALID',
-      message: '원문 게시일 형식이 올바르지 않습니다.',
-    });
-  if (date.getTime() > Date.now())
-    throw new ConflictException({
-      code: 'SOURCE_PUBLICATION_DATE_FUTURE',
-      message: '원문 게시일이 미래입니다. 원문 날짜를 확인해 주세요.',
-    });
-  return date.toISOString();
+  return new Date(snapshot.sourceRegisteredAt!).toISOString();
 }
 
 function invalid(message: string): never {
@@ -58,23 +53,22 @@ export function safeWebUrl(value: string): string {
   return url.toString();
 }
 
-function articleWebUrl(value: string): string {
-  try {
-    return safeWebUrl(value);
-  } catch {
-    invalid('기사 원문 또는 이미지 링크가 올바르지 않습니다.');
-  }
-}
-
 export function publicationSnapshot(
   article: SourceArticle,
 ): PublicationSnapshot {
+  const checks = publicationContentChecks(article);
+  if (checks.length)
+    throw new ConflictException({
+      code: checks[0].code,
+      message: checks[0].message,
+      checks,
+    });
   if (!isContentBlocks(article.contentBlocks))
     invalid('기사 본문 구조가 올바르지 않습니다.');
   const snapshot: PublicationSnapshot = {
     ...(knownCategory(article.category) ? { category: article.category } : {}),
     title: '',
-    sourceUrl: articleWebUrl(article.sourceUrl),
+    sourceUrl: safeWebUrl(article.sourceUrl),
     sourceRegisteredAt: article.publishedAt?.toISOString() ?? null,
     blocks: [],
     images: [],
@@ -86,47 +80,26 @@ export function publicationSnapshot(
       referenced.add(block.imageId);
       snapshot.blocks.push(block);
     } else {
-      if (!block.textEn?.trim())
-        invalid('제목·부제·본문의 영문 번역을 모두 완료해 주세요.');
-      if (block.type === 'title') titles.push(block.textEn.trim());
+      if (block.type === 'title') titles.push(block.textEn!.trim());
       else
         snapshot.blocks.push({
           type: block.type,
-          text: block.textEn.trim(),
-          ...(block.href ? { href: articleWebUrl(block.href) } : {}),
+          text: block.textEn!.trim(),
+          ...(block.href ? { href: safeWebUrl(block.href) } : {}),
         });
     }
   }
   snapshot.title = titles.join('\n');
-  if (!snapshot.title) invalid('영문 제목이 필요합니다.');
-  if (
-    new Set(article.images.map((image) => image.id)).size !==
-      article.images.length ||
-    referenced.size !== article.images.length
-  )
-    invalid('기사 이미지 연결을 확인해 주세요.');
   for (const imageId of referenced) {
-    const image = article.images.find((item) => item.id === imageId);
-    if (!image) invalid('본문에서 참조하는 이미지가 없습니다.');
-    if (image.captionKo?.trim() && !image.captionEn?.trim())
-      invalid('이미지 캡션의 영문 번역을 완료해 주세요.');
-    let pathname: string;
-    try {
-      pathname = new URL(image.url, 'http://local.invalid').pathname;
-    } catch {
-      invalid('이미지 저장 주소를 확인해 주세요.');
-    }
+    const image = article.images.find((item) => item.id === imageId)!;
+    const pathname = new URL(image.url, 'http://local.invalid').pathname;
     const prefix = `/uploads/articles/${article.id}/`;
-    if (!pathname.startsWith(prefix))
-      invalid('수집 서버에 저장된 기사 이미지만 게시할 수 있습니다.');
     const filename = pathname.slice(prefix.length);
-    if (!/^[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|gif)$/u.test(filename))
-      invalid('이미지 파일 이름을 확인해 주세요.');
     snapshot.images.push({
       id: image.id,
       filename,
       caption: image.captionEn?.trim() || null,
-      href: image.href ? articleWebUrl(image.href) : null,
+      href: image.href ? safeWebUrl(image.href) : null,
     });
   }
   return snapshot;

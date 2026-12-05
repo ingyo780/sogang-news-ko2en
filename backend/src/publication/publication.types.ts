@@ -34,6 +34,7 @@ export interface WordPressPost {
 export interface PublicationResponse {
   articleId: string;
   state: string;
+  reviewMode: 'MANUAL' | 'SKIPPED';
   phase: string;
   attempts: number;
   uploadedImages: number;

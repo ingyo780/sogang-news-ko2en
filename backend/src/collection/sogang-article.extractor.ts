@@ -225,9 +225,15 @@ export class SogangArticleExtractor {
         return;
       }
       if (node.name === 'img') {
-        flush();
         const src = node.attribs.src || node.attribs['data-src'];
         if (!src) throw this.unsupported();
+        // Some editor exports retain the author's temporary local image next
+        // to its uploaded copy. It cannot be downloaded by any site visitor.
+        if (/^\s*file:/iu.test(src)) {
+          warnings.push('LOCAL_IMAGE_REFERENCE_SKIPPED');
+          return;
+        }
+        flush();
         const resolved = resolveArticleLink(src, sourceUrl);
         if (!resolved) throw this.unsupported();
         const address = allowedSourceUrl(resolved, 'image').toString();

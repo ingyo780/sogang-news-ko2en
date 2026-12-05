@@ -10,7 +10,7 @@ import type {
   CollectionBatch,
   CollectionBatchSummary,
 } from "../types";
-import { ApiError } from "../utils/apiError.ts";
+import { ApiError, readReviewChecks } from "../utils/apiError.ts";
 
 export interface TranslationConfiguration {
   configured: boolean;
@@ -46,6 +46,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           ? message.filter((item) => typeof item === "string").join(" ")
           : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
       response.status,
+      readReviewChecks(
+        body && typeof body === "object" && "checks" in body
+          ? body.checks
+          : null,
+      ),
     );
   }
   if (body === null)
@@ -129,7 +134,8 @@ export interface BatchInput {
   requestId: string;
   startDate: string;
   endDate: string;
-  categories: ArticleCategory[];
+  categories?: ArticleCategory[];
+  autoCollect?: boolean;
 }
 export function getCollectionBatches(): Promise<CollectionBatchSummary[]> {
   return request("/api/collection/batches");
@@ -148,8 +154,20 @@ export function getCollectionBatch(
   after?: string,
 ): Promise<CollectionBatch> {
   return request(
-    `/api/collection/batches/${encodeURIComponent(id)}?${new URLSearchParams({ limit: "30", ...(after ? { after } : {}) })}`,
+    `/api/collection/batches/${encodeURIComponent(id)}?${new URLSearchParams({ limit: "100", ...(after ? { after } : {}) })}`,
   );
+}
+export async function completeCollectionResults(
+  first: CollectionBatch,
+): Promise<CollectionBatch> {
+  const items = [...first.items];
+  let cursor = first.nextCursor;
+  while (cursor) {
+    const page = await getCollectionBatch(first.id, cursor);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  }
+  return { ...first, items, nextCursor: null };
 }
 export function controlCollectionBatch(
   id: string,
@@ -262,4 +280,20 @@ export function reconcilePublication(id: string): Promise<Publication> {
     `/api/articles/${encodeURIComponent(id)}/publication/reconcile`,
     { method: "POST" },
   );
+}
+
+export function createAutomaticPublication(input: {
+  requestId: string;
+  articleIds: string[];
+}): Promise<import("../types").AutomaticPublicationBatch> {
+  return request("/api/automatic-publications", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+export function getAutomaticPublication(
+  id: string,
+): Promise<import("../types").AutomaticPublicationBatch> {
+  return request(`/api/automatic-publications/${encodeURIComponent(id)}`);
 }

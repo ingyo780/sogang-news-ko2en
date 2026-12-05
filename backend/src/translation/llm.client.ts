@@ -35,6 +35,8 @@ export interface TranslatedEntity {
   occurrence: number;
   role: 'name' | 'alias';
   reason: string;
+  // Set by the server only after resolving a source spelling to the glossary.
+  canonicalSource?: string | null;
 }
 
 // 용어 목록 한 줄
@@ -51,8 +53,10 @@ const INSTRUCTIONS = [
   'Keep line breaks where the Korean text has them.',
   'Keep names, numbers, dates and titles accurate. Do not add or leave out information.',
   'The input may include a glossary of official English names of Sogang University units. When one of these Korean names appears, use the given English name exactly.',
+  'Resolve unambiguous campus abbreviations and department/major suffix variants to the same glossary organization (for example 컴공 and 컴퓨터공학과). Do not mistake ordinary subject words such as 화학 정보 for an organization. Never invent an official name for an ambiguous or unrelated institution.',
   'In entities, register EVERY occurrence of organizations, people, named titles and named terms, including names confirmed by the glossary or source. The translation must be the exact English name substring in textEn, excluding surrounding titles and possessive endings. source must quote the exact corresponding Korean expression in this item.',
   'Use one article-wide entityKey for the SAME real person or organization, including aliases. Distinguish different people sharing a name and different organizations sharing words. Reuse entityKey from previousEntities when applicable. Do not merge people merely because their name strings match.',
+  'Use exactly one consistent English full-name spelling for each entityKey throughout the title, all paragraphs and all captions. Prefer a previously confirmed canonicalEn, then the official glossary spelling. Keep intentional English acronyms and surnames as aliases, separate from the full name.',
   'occurrence is the zero-based index among whole-name occurrences of that exact translation substring in this item. Register each occurrence once. Prefer the longest named phrase; never register overlapping names.',
   'role is name for the complete name and alias for intentional acronyms, surnames or shortened forms. Preserve valid aliases rather than treating them as inconsistent full names.',
   'For an entity with an unconfirmed official English spelling, put a short Korean checking reason in reason ONLY at its first appearance in the entire article. Quote source and translation and explain the concrete uncertainty. All later occurrences have an empty reason. Confirmed glossary or source spellings have an empty reason.',
@@ -328,7 +332,18 @@ export class LlmClient {
             throw invalid();
           spans.push(span);
         }
-        entities.set(item.id, item.entities as TranslatedEntity[]);
+        entities.set(
+          item.id,
+          (item.entities as TranslatedEntity[]).map((entity) => ({
+            entityKey: entity.entityKey,
+            kind: entity.kind,
+            source: entity.source,
+            translation: entity.translation,
+            occurrence: entity.occurrence,
+            role: entity.role,
+            reason: entity.reason,
+          })),
+        );
       }
     }
     const missing = items.filter((item) => !translated.get(item.id));

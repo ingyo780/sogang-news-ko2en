@@ -10,6 +10,8 @@ async function bootstrap() {
     instrument: ObserveInstrument,
   });
   const config = app.get(ConfigService);
+  // Period collections can hand off thousands of article IDs in one request.
+  app.useBodyParser('json', { limit: '1mb' });
   app.setGlobalPrefix('api');
   app.useStaticAssets(storagePaths(config).images, {
     prefix: '/uploads/',

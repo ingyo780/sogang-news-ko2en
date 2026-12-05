@@ -11,16 +11,20 @@ import { isContentBlocks } from '../articles/validation/content-blocks.validator
 import { articleSegments } from './review-metadata.js';
 import {
   applyEntityChanges,
-  entityReviewErrors,
+  entityReviewChecks,
   normalizeName,
 } from './entity-operations.js';
 import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
+import { publicationReviewChecks } from './review-checks.js';
+import type { ReviewCheck } from './review-checks.js';
+import { PublicationFiles } from '../publication/publication-files.service.js';
 
 @Injectable()
 export class ReviewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly articles: ArticlesService,
+    private readonly files: PublicationFiles,
   ) {}
 
   async approve(id: string, input: ApproveArticleDto) {
@@ -155,11 +159,20 @@ export class ReviewService {
       });
     // 명시한 확인 목록은 적용하고, 생략한 경우 수정된 위치의 확인 상태를 해제한다.
     const issueIds = new Set(article.reviewIssues.map((issue) => issue.id));
-    if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId)))
-      throw new BadRequestException({
-        code: 'REVIEW_ISSUE_INVALID',
-        message: '현재 기사에 없는 확인 필요 항목입니다.',
-      });
+    if (input.resolvedIssues?.some((issueId) => !issueIds.has(issueId))) {
+      // A tab opened before automatic checks were corrected can still submit
+      // retired IDs. They belong to this article and do not resolve active IDs.
+      const storedIds = await this.articles.storedReviewIssueIds(id);
+      if (
+        input.resolvedIssues.some(
+          (issueId) => !issueIds.has(issueId) && !storedIds.has(issueId),
+        )
+      )
+        throw new BadRequestException({
+          code: 'REVIEW_ISSUE_INVALID',
+          message: '현재 기사에 없는 확인 필요 항목입니다.',
+        });
+    }
     const changedKeys = new Set(
       reconciled.segments
         .filter(
@@ -218,29 +231,64 @@ export class ReviewService {
         entity.confirmed = true;
       }
     }
-    const entityErrors = entityReviewErrors(
+    const entityChecks = entityReviewChecks(
       reconciled.segments,
       reconciled.entities,
       reviewIssues,
     );
-    if (approve && entityErrors.length)
-      throw new ConflictException({
-        code: 'REVIEW_ENTITY_INCONSISTENT',
-        message: entityErrors[0],
-      });
+    const checks = [
+      ...entityChecks,
+      ...publicationReviewChecks({ ...article, contentBlocks, images }),
+    ].filter((check) => !check.resolved);
     const unresolved = reviewIssues.filter((issue) => !issue.resolved).length;
-    if (approve && unresolved)
-      throw new ConflictException({
-        code: 'REVIEW_ISSUES_UNRESOLVED',
-        message: `확인 필요 항목 ${unresolved}개를 모두 확인한 뒤 검사 완료해 주세요.`,
-      });
-    if (approve)
-      publicationSnapshot({
+    if (approve) {
+      for (const issue of reviewIssues.filter((issue) => !issue.resolved))
+        checks.push({
+          id: `unresolved:${issue.id}`,
+          issueId: issue.id,
+          key: issue.key,
+          label: '확인 필요',
+          message: issue.reason,
+          resolved: false,
+          action: 'edit',
+          code: 'REVIEW_ISSUES_UNRESOLVED',
+        });
+      if (checks.length)
+        throw new ConflictException({
+          code: checks[0].code,
+          message: checks[0].message,
+          checks,
+        });
+      const snapshot = publicationSnapshot({
         ...article,
         contentBlocks,
         images,
         publishedAt: article.publishedAt ? new Date(article.publishedAt) : null,
       });
+      const fileChecks: ReviewCheck[] = [];
+      for (const image of snapshot.images) {
+        try {
+          await this.files.read(id, image);
+        } catch {
+          fileChecks.push({
+            id: `image-file:${image.id}`,
+            key: `image:${image.id}`,
+            label: '이미지 파일 확인',
+            message:
+              '기사 이미지 파일이 없거나 지원하지 않는 형식입니다. 원문을 다시 수집해 주세요.',
+            code: 'PUBLICATION_IMAGE_UNAVAILABLE',
+            resolved: false,
+            action: 'refresh',
+          });
+        }
+      }
+      if (fileChecks.length)
+        throw new ConflictException({
+          code: fileChecks[0].code,
+          message: fileChecks[0].message,
+          checks: fileChecks,
+        });
+    }
     const edited =
       JSON.stringify(contentBlocks) !== JSON.stringify(article.contentBlocks) ||
       JSON.stringify(images) !== JSON.stringify(article.images);
@@ -257,7 +305,7 @@ export class ReviewService {
           contentBlocks,
           status: approve
             ? 'APPROVED'
-            : unresolved || entityErrors.length
+            : unresolved || checks.length
               ? 'NEEDS_CONFIRMATION'
               : 'IN_REVIEW',
           contentVersion: version,

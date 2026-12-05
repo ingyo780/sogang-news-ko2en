@@ -65,12 +65,22 @@ test("specific date and review problems retain their codes and point to the righ
 
 test("API errors preserve server error codes and distinguish lost network responses", async () => {
   const original = globalThis.fetch;
+  const check = {
+    id: "source-date",
+    code: "SOURCE_PUBLICATION_DATE_MISSING",
+    key: "metadata:date",
+    label: "원문 게시일",
+    message: "원문 게시일 없음",
+    resolved: false,
+    action: "date",
+  };
   try {
     globalThis.fetch = async () =>
       new Response(
         JSON.stringify({
           code: "SOURCE_PUBLICATION_DATE_MISSING",
           message: "원문 게시일 없음",
+          checks: [check, null, { invalid: true }],
         }),
         { status: 409 },
       );
@@ -79,7 +89,8 @@ test("API errors preserve server error codes and distinguish lost network respon
       (error) =>
         error instanceof ApiError &&
         error.code === "SOURCE_PUBLICATION_DATE_MISSING" &&
-        error.status === 409,
+        error.status === 409 &&
+        JSON.stringify(error.checks) === JSON.stringify([check]),
     );
     globalThis.fetch = async () => {
       throw new TypeError("Disconnected");

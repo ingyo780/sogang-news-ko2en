@@ -11,7 +11,7 @@ export function parseWorkspace(raw: string | null): CollectionWorkspace {
   try {
     const value = JSON.parse(raw ?? "null");
     const ids: string[] = Array.isArray(value?.ids)
-      ? [...new Set<string>(value.ids.filter(isId))].slice(0, 100)
+      ? [...new Set<string>(value.ids.filter(isId))]
       : [];
     return {
       ids,

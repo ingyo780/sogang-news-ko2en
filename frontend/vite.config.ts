@@ -5,7 +5,13 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   server: {
-    fs: { allow: [".", "../backend/src/review/entity-operations.ts"] },
+    fs: {
+      allow: [
+        ".",
+        "../backend/src/review/entity-operations.ts",
+        "../backend/src/review/review-checks.ts",
+      ],
+    },
     proxy: {
       "/api": "http://127.0.0.1:3000",
       "/uploads": "http://127.0.0.1:3000",

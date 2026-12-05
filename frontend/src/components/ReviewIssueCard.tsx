@@ -16,6 +16,7 @@ export default function ReviewIssueCard({
   onToggle,
   onJump,
   onEdit,
+  blockers = [],
 }: {
   issue: ReviewIssue;
   entity?: ReviewEntity;
@@ -25,6 +26,7 @@ export default function ReviewIssueCard({
   onToggle: (done: boolean) => void;
   onJump: (key: string) => void;
   onEdit: (entity: ReviewEntity) => void;
+  blockers?: { id: string; message: string; key: string; action: string }[];
 }) {
   const keys = [
     ...new Set([
@@ -40,25 +42,47 @@ export default function ReviewIssueCard({
   return (
     <li className={done ? "is-resolved" : ""}>
       <strong>
-        {done ? "✓ 확인 완료" : "⚠ 확인 필요"} ·{" "}
-        {categories[issue.category ?? "ambiguity"]}
+        {done ? "✓ 확인 완료" : blockers.length ? "⚠ 수정 필요" : "⚠ 확인 필요"}{" "}
+        · {categories[issue.category ?? "ambiguity"]}
         {issue.source ? ` · ${issue.source}` : ""}
       </strong>
-      {spellings && <p>{entity ? "현재 표기" : "검토 당시 번역"}: {spellings}</p>}
+      {spellings && (
+        <p>
+          {entity ? "현재 표기" : "검토 당시 번역"}: {spellings}
+        </p>
+      )}
       {(entity?.canonicalEn ?? issue.expected) && (
         <p>확정 표기: {entity?.canonicalEn ?? issue.expected}</p>
       )}
       <p className="preserve-lines">{issue.reason}</p>
+      {blockers.map((check) => (
+        <p className="error" key={check.id}>
+          {check.message}
+        </p>
+      ))}
       <div className="issue-actions">
+        <button onClick={() => onJump(issue.key)}>
+          {labelFor(issue.key)} 보기
+        </button>
         <label className="inline-check">
           <input
             type="checkbox"
             checked={done}
-            disabled={disabled}
+            disabled={disabled || !!blockers.length}
             onChange={(event) => onToggle(event.target.checked)}
           />{" "}
           확인 완료
         </label>
+        {blockers.some((check) => check.action === "edit") && (
+          <button
+            disabled={disabled}
+            onClick={() =>
+              onJump(blockers.find((check) => check.action === "edit")!.key)
+            }
+          >
+            영문 수정 위치 보기
+          </button>
+        )}
         {entity && (
           <button disabled={disabled} onClick={() => onEdit(entity)}>
             명칭 수정

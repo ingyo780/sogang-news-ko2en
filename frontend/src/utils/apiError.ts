@@ -1,11 +1,22 @@
+import type { ReviewCheck } from "../../../backend/src/review/review-checks.ts";
+
+export { readReviewChecks } from "../../../backend/src/review/review-checks.ts";
+
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, message: string, status = 0) {
+  readonly checks: ReviewCheck[];
+  constructor(
+    code: string,
+    message: string,
+    status = 0,
+    checks: ReviewCheck[] = [],
+  ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.checks = checks;
   }
 }
 

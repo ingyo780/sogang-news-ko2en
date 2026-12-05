@@ -8,8 +8,9 @@ import {
   toReviewIssues,
 } from '../articles/validation/review-issues.validator.js';
 import type { TranslatedItem } from '../translation/llm.client.js';
-import type { ReviewIssue } from '../articles/article.types.js';
+import type { ReviewEntity, ReviewIssue } from '../articles/article.types.js';
 import type { ReviewSegment } from './entity-operations.js';
+import { applyEntityChanges, entityReviewErrors } from './entity-operations.js';
 import { randomUUID } from 'node:crypto';
 
 function result(): TranslatedItem[] {
@@ -32,6 +33,300 @@ function result(): TranslatedItem[] {
 }
 
 describe('article-wide review metadata', () => {
+  it('repairs spaced G-LAMP names while excluding a council award from campus name edits', () => {
+    const segments = [
+      {
+        key: 'text:award',
+        ko: 'G-LAMP 사업단 협의회 회장상을 수상했다.',
+        en: 'Won the G-LAMP Council President Award.',
+      },
+      {
+        key: 'text:body',
+        ko: '본교 G-LAMP 사업단은 연구를 지원했다.',
+        en: 'The G-LAMP Team supported research.',
+      },
+    ];
+    const entity: ReviewEntity = {
+      id: randomUUID(),
+      identity: 'official:G-LAMP사업단',
+      kind: 'organization',
+      source: 'G-LAMP 사업단',
+      canonicalEn: 'Sogang G-LAMP',
+      confirmed: true,
+      occurrences: [
+        {
+          key: segments[0].key,
+          text: 'G-LAMP Council',
+          start: 8,
+          end: 22,
+          role: 'name',
+        },
+        {
+          key: segments[1].key,
+          text: 'G-LAMP Team',
+          start: 4,
+          end: 15,
+          role: 'name',
+        },
+      ],
+    };
+    const issue: ReviewIssue = {
+      id: randomUUID(),
+      entityId: entity.id,
+      key: segments[0].key,
+      keys: segments.map((segment) => segment.key),
+      source: entity.source,
+      translation: 'G-LAMP Team',
+      expected: 'Sogang G-LAMP',
+      resolved: false,
+      reason:
+        '직제기구표 공식 영문명이 번역문에 없습니다: "G-LAMP 사업단" → "Sogang G-LAMP"',
+    };
+    const review = readArticleReview(
+      storeReviewMetadata([issue], [entity]),
+      segments,
+    );
+    expect(review.issues).toHaveLength(1);
+    expect(review.issues[0]).toMatchObject({
+      entityId: entity.id,
+      key: 'text:body',
+      keys: ['text:body'],
+    });
+    expect(review.entities[0].occurrences).toHaveLength(1);
+    const edited = applyEntityChanges(segments, segments, review.entities, [
+      { id: entity.id, textEn: 'Sogang G-LAMP' },
+    ]);
+    expect(edited.segments[0]).toEqual(segments[0]);
+    expect(edited.segments[1].en).toBe('The Sogang G-LAMP supported research.');
+    expect(
+      entityReviewErrors(edited.segments, edited.entities, review.issues),
+    ).toEqual([]);
+    expect(
+      readArticleReview(
+        storeReviewMetadata(review.issues, review.entities),
+        segments,
+      ),
+    ).toEqual(review);
+  });
+  it('retires a council-only G-LAMP warning without retranslating or changing unrelated confirmations', () => {
+    const issue: ReviewIssue = {
+      id: randomUUID(),
+      key: 'text:body',
+      source: 'G-LAMP 사업단',
+      expected: 'Sogang G-LAMP',
+      resolved: false,
+      reason:
+        '직제기구표 공식 영문명이 번역문에 없습니다: "G-LAMP 사업단" → "Sogang G-LAMP"',
+    };
+    const other: ReviewIssue = {
+      id: randomUUID(),
+      key: 'text:body',
+      reason: '수상명 확인',
+      resolved: true,
+    };
+    const segments = [
+      {
+        key: 'text:body',
+        ko: 'G-LAMP 사업단 협의회 회장상',
+        en: 'G-LAMP Council President Award',
+      },
+    ];
+    const review = readArticleReview([issue, other], segments);
+    expect(review.issues).toEqual([other]);
+    expect(
+      entityReviewErrors(segments, review.entities, review.issues),
+    ).toEqual([]);
+  });
+  function researchReview() {
+    const segments = [
+      {
+        key: 'text:title',
+        ko: '화학과 박준우 교수 연구팀, 빛과 화학 정보를 연결',
+        en: 'Professor Junwoo Park of the Department of Chemistry links light and chemical information',
+      },
+      {
+        key: 'text:body',
+        ko: '화학 자극과 물리학적 특성을 연구하고 박사학위를 받았다.',
+        en: 'The team studied chemical stimuli and physical properties and earned a doctorate.',
+      },
+      {
+        key: 'image:photo',
+        ko: '화학과 연구팀',
+        en: 'Chemistry research team',
+      },
+    ];
+    const entities: ReviewEntity[] = [
+      {
+        id: randomUUID(),
+        identity: 'official:화학',
+        kind: 'organization',
+        source: '화학',
+        canonicalEn: 'Chemistry',
+        confirmed: true,
+        occurrences: segments.flatMap((segment) =>
+          [segment.en.includes('Chemistry') ? 'Chemistry' : 'chemical'].flatMap(
+            (text) => {
+              const start = segment.en.indexOf(text);
+              return start < 0
+                ? []
+                : [
+                    {
+                      key: segment.key,
+                      text,
+                      start,
+                      end: start + text.length,
+                      role: 'name' as const,
+                    },
+                  ];
+            },
+          ),
+        ),
+      },
+      {
+        id: randomUUID(),
+        identity: 'official:사학',
+        kind: 'organization',
+        source: '사학',
+        canonicalEn: 'History',
+        confirmed: true,
+        occurrences: [],
+      },
+    ];
+    const issues: ReviewIssue[] = entities.map((entity) => ({
+      id: randomUUID(),
+      key: 'text:body',
+      keys: segments.map((segment) => segment.key),
+      entityId: entity.id,
+      source: entity.source,
+      expected: entity.canonicalEn!,
+      category: 'name',
+      resolved: false,
+      reason: `직제기구표 공식 영문명이 번역문에 없습니다: "${entity.source}" → "${entity.canonicalEn}"`,
+    }));
+    issues.push({
+      id: randomUUID(),
+      key: 'text:title',
+      category: 'name',
+      source: '박준우',
+      reason: '박준우의 영문 이름 확인',
+      resolved: true,
+    });
+    return { segments, issues, entities };
+  }
+
+  it('repairs stored research warnings without altering translations or other confirmation states', () => {
+    const { segments, issues, entities } = researchReview();
+    const stored = storeReviewMetadata(issues, entities);
+    const before = structuredClone({ segments, stored });
+    const review = readArticleReview(stored, segments);
+    expect(review.issues).toEqual([issues[2]]);
+    expect(review.entities.map((entity) => entity.source)).toEqual(['화학']);
+    expect(
+      review.entities[0].occurrences.map((occurrence) => occurrence.key),
+    ).toEqual(['text:title', 'image:photo']);
+    expect(
+      entityReviewErrors(segments, review.entities, review.issues),
+    ).toEqual([]);
+    const edited = applyEntityChanges(segments, segments, review.entities, [
+      { id: entities[0].id, textEn: 'Chemical Sciences' },
+    ]);
+    expect(edited.segments[1]).toEqual(segments[1]);
+    expect(edited.segments[0].en).toContain(
+      'Chemical Sciences links light and chemical information',
+    );
+    expect({ segments, stored }).toEqual(before);
+    expect(
+      readArticleReview(
+        storeReviewMetadata(review.issues, review.entities),
+        segments,
+      ),
+    ).toEqual(review);
+  });
+
+  it('keeps a genuine missing department translation and excludes subject-only locations', () => {
+    const { segments, issues, entities } = researchReview();
+    segments[2].en = 'Research team';
+    entities[0].occurrences = [];
+    const review = readArticleReview(
+      storeReviewMetadata(issues, entities),
+      segments,
+    );
+    expect(review.issues[0]).toMatchObject({
+      id: issues[0].id,
+      key: 'text:title',
+      keys: ['text:title', 'image:photo'],
+      resolved: false,
+    });
+    expect(
+      entityReviewErrors(segments, review.entities, review.issues),
+    ).toHaveLength(1);
+  });
+
+  it('regression 551830: retires the empty Chemistry entity while preserving the Department of Chemistry entity', () => {
+    const { segments, issues, entities } = researchReview();
+    entities[0].occurrences = [];
+    const department: ReviewEntity = {
+      id: randomUUID(),
+      identity: 'org-sogang-chemistry',
+      kind: 'organization',
+      source: '화학과',
+      canonicalEn: 'Department of Chemistry',
+      confirmed: true,
+      occurrences: [
+        {
+          key: segments[0].key,
+          text: 'Department of Chemistry',
+          start: segments[0].en.indexOf('Department'),
+          end:
+            segments[0].en.indexOf('Department') +
+            'Department of Chemistry'.length,
+          role: 'name',
+        },
+      ],
+    };
+    const review = readArticleReview(
+      storeReviewMetadata(issues, [...entities, department]),
+      segments,
+    );
+    expect(review.issues).toEqual([issues[2]]);
+    expect(review.entities).toEqual([department]);
+    expect(
+      entityReviewErrors(segments, review.entities, review.issues),
+    ).toEqual([]);
+  });
+
+  it('repairs legacy automatic subject warnings but retains a concrete model warning', () => {
+    const segments = [
+      {
+        key: 'text:body',
+        ko: '화학 자극과 박사학위',
+        en: 'Chemical stimuli and a doctorate',
+      },
+    ];
+    const stored = [
+      {
+        id: randomUUID(),
+        key: 'text:body',
+        reason:
+          '직제기구표 공식 영문명이 번역문에 없습니다: "사학" → "History"',
+        resolved: false,
+      },
+      {
+        id: randomUUID(),
+        key: 'text:body',
+        reason:
+          '"화학 자극"을 "Chemical stimuli"로 옮겼으나 의미를 확인해야 합니다.',
+        resolved: true,
+      },
+    ];
+    const review = readArticleReview(stored, segments);
+    expect(review.issues.map((issue) => issue.id)).toEqual([stored[1].id]);
+    expect(review.issues[0].resolved).toBe(true);
+    expect(review.entities.map((entity) => entity.source)).toEqual([
+      '화학 자극',
+    ]);
+  });
+
   function article551452() {
     const school =
       '‘영문학부’는 ‘School of English Literature’로 옮겼으나, 학부의 공식 영문 명칭을 확인해야 합니다.';
