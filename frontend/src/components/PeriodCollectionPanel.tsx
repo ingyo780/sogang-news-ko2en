@@ -11,11 +11,12 @@ import { asApiError } from "../utils/apiError";
 import type { ApiError } from "../utils/apiError";
 import ErrorNotice from "./ErrorNotice";
 
-const storageKey = "sogang.collection-batch.v1";
+// 이번 세션에만 유지 (새로고침하면 이어서 표시, 재시작하면 빈 상태로 시작)
+const storageKey = "sogang.session.collection-batch.v1";
 type SavedInput = BatchInput & { delivered?: boolean };
 function loadInput(): SavedInput | null {
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    const value = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
     return typeof value?.requestId === "string" &&
       /^[0-9a-f-]{36}$/i.test(value.requestId) &&
       /^\d{4}-\d{2}-\d{2}$/.test(value.startDate) &&
@@ -28,16 +29,25 @@ function loadInput(): SavedInput | null {
 }
 function remember(input: SavedInput) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(input));
+    sessionStorage.setItem(storageKey, JSON.stringify(input));
   } catch {
     /* Operation continues without browser storage. */
   }
 }
 
 export default function PeriodCollectionPanel({
-  onAdd,
+  onCollected,
+  onRunningChange,
+  onSubmit,
+  onProblem,
 }: {
-  onAdd: (values: CollectedArticle[]) => void;
+  // 수집이 끝나면 작업 목록을 이 기간의 기사로 교체한다.
+  onCollected: (values: CollectedArticle[]) => void;
+  onRunningChange?: (running: boolean) => void;
+  // 수집 버튼을 눌렀을 때 (기사 수집 묶음을 접는다)
+  onSubmit?: () => void;
+  // 오류·수집 실패가 생겼을 때 (접힌 묶음을 다시 펼쳐 안내를 보여준다)
+  onProblem?: () => void;
 }) {
   const [input, setInput] = useState(loadInput);
   const [startDate, setStartDate] = useState(input?.startDate ?? "");
@@ -54,6 +64,9 @@ export default function PeriodCollectionPanel({
     (!!input &&
       !error &&
       (!job || ["DISCOVERING", "READY", "COLLECTING"].includes(job.state)));
+  useEffect(() => {
+    onRunningChange?.(running);
+  }, [running, onRunningChange]);
 
   useEffect(() => {
     if (!input) return;
@@ -89,7 +102,7 @@ export default function PeriodCollectionPanel({
                 ]
               : [],
           );
-          onAdd(articles);
+          onCollected(articles);
           delivered.current = value.id;
           remember({ ...input!, delivered: true });
         }
@@ -104,11 +117,12 @@ export default function PeriodCollectionPanel({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [input, onAdd, tick]);
+  }, [input, onCollected, tick]);
 
   async function collect() {
     if (submitted.current) return;
     submitted.current = true;
+    onSubmit?.();
     setSubmitting(true);
     setError(null);
     const next: SavedInput =
@@ -139,6 +153,10 @@ export default function PeriodCollectionPanel({
   }
   const success = (job?.counts.EXTRACTED ?? 0) + (job?.counts.DATABASE ?? 0);
   const failed = job?.counts.FAILED ?? 0;
+  const problem = !!error || !!job?.error || failed > 0;
+  useEffect(() => {
+    if (problem) onProblem?.();
+  }, [problem, onProblem]);
   return (
     <div className="period-panel">
       <form
@@ -189,7 +207,7 @@ export default function PeriodCollectionPanel({
               ? `기간 내 기사를 찾고 있습니다. (${job.scannedPages}페이지 확인)`
               : running
                 ? `${job.total}건 중 ${success}건 수집 완료${failed ? ` · 실패 ${failed}건` : ""}`
-                : `${success}건을 작업 목록에 추가했습니다.${failed ? ` 수집 실패 ${failed}건` : ""}`}
+                : `작업 목록을 이 기간의 기사 ${success}건으로 바꿨습니다.${failed ? ` 수집 실패 ${failed}건` : ""}`}
           </p>
         </div>
       )}

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router";
 import type { LayoutContext } from "../components/Layout";
 import {
   approveArticle,
   getArticle,
-  getArticles,
   getTranslationConfiguration,
   publishArticle,
   saveReviewDraft,
@@ -48,9 +47,11 @@ import type { ReviewCheck } from "../../../backend/src/review/review-checks.ts";
 import { statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
 import {
+  clearLastTranslationSelection,
   mapConcurrent,
   readTranslationSelection,
   readTranslationSettings,
+  withLastTranslationSelection,
 } from "../utils/translationSelection";
 
 type Editor = {
@@ -66,6 +67,19 @@ const canReview = (article: Article) =>
   ["IN_REVIEW", "NEEDS_CONFIRMATION", "TRANSLATION_FAILED"].includes(
     article.status,
   );
+// 분류·게시일을 고칠 수 있는 상태
+const canEditMetadata = (article: Article) =>
+  [
+    "COLLECTED",
+    "IN_REVIEW",
+    "NEEDS_CONFIRMATION",
+    "TRANSLATION_FAILED",
+    "APPROVED",
+    "UPLOAD_FAILED",
+  ].includes(article.status);
+// 작업할 기사 목록에서 긴 제목은 줄여서 보여준다
+const shortTitle = (title: string, max = 40) =>
+  title.length > max ? `${title.slice(0, max).trimEnd()}…` : title;
 const canTranslate = (article: Article) =>
   [
     "COLLECTED",
@@ -79,11 +93,13 @@ const messageOf = (error: unknown) =>
 
 export default function TranslationWorkspacePage() {
   const [params] = useSearchParams();
-  const ids = useMemo(() => readTranslationSelection(params), [params]);
+  // 기사 지정 없이 열면(상단 메뉴) 이번 세션에서 마지막으로 번역 시작한 기사를 보여준다.
+  const source = useMemo(() => withLastTranslationSelection(params), [params]);
+  const ids = useMemo(() => readTranslationSelection(source), [source]);
   const autoStart = params.get("start") === "1";
   const selectionSettings = useMemo(
-    () => readTranslationSettings(params),
-    [params],
+    () => readTranslationSettings(source),
+    [source],
   );
   return (
     <TranslationWorkspace
@@ -163,6 +179,11 @@ function TranslationWorkspace({
   const [fontSize, setFontSize] = useState(16);
   const [lineHeight, setLineHeight] = useState("1.8");
   const [publishScope, setPublishScope] = useState("current");
+  // 기사 분류·원문 게시일의 '확인했습니다' 체크 (화면에서만 유지, 서버에 저장하지 않음)
+  const [metadataConfirmed, setMetadataConfirmed] = useState<
+    Record<string, { category?: boolean; date?: boolean }>
+  >({});
+  const navigate = useNavigate();
   const running = useRef(false);
   const translationRequests = useRef(new Map<string, Promise<Article>>());
   // 국문·영문 대조 영역(스크롤 상자)과 문단 줄들
@@ -193,23 +214,10 @@ function TranslationWorkspace({
     let active = true;
     async function load() {
       try {
-        const [configuration, targets] = await Promise.all([
+        const [configuration, results] = await Promise.all([
           getTranslationConfiguration().catch(() => null),
-          ids.length
-            ? Promise.resolve(ids)
-            : Promise.all([
-                getArticles("IN_REVIEW"),
-                getArticles("NEEDS_CONFIRMATION"),
-                getArticles("TRANSLATION_FAILED"),
-                getArticles("TRANSLATING"),
-              ]).then((groups) =>
-                groups
-                  .flat()
-                  .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-                  .map((article) => article.id),
-              ),
+          mapConcurrent(ids, getArticle),
         ]);
-        const results = await mapConcurrent(targets, getArticle);
         if (!active) return;
         const values = results.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : [],
@@ -364,10 +372,28 @@ function TranslationWorkspace({
       ].map((check) => [check.id, check]),
     ).values(),
   ];
-  const progress =
+  const reviewed =
     article && draft
       ? reviewProgress(article, draft, checks)
       : { approved: false, resolved: 0, total: 0, failures: [] };
+  // 분류·게시일은 값이 올바르고, '확인했습니다'를 눌렀거나 승인됐을 때 확인된 것으로 센다.
+  const categoryValid = !!checks.find((check) => check.id === "category")
+    ?.resolved;
+  const dateValid = !!checks.find((check) => check.id === "source-date")
+    ?.resolved;
+  const confirmedMetadata = article
+    ? (metadataConfirmed[article.id] ?? {})
+    : {};
+  const categoryDone =
+    categoryValid && (reviewed.approved || !!confirmedMetadata.category);
+  const dateDone = dateValid && (reviewed.approved || !!confirmedMetadata.date);
+  const progress = {
+    ...reviewed,
+    resolved:
+      reviewed.resolved -
+      (categoryValid && !categoryDone ? 1 : 0) -
+      (dateValid && !dateDone ? 1 : 0),
+  };
   const blockersOf = (issueId: string) =>
     progress.failures.filter((check) => check.issueId === issueId);
   const issueDone = (issueId: string) =>
@@ -429,16 +455,6 @@ function TranslationWorkspace({
       : article?.status === "APPROVED"
         ? [article]
         : [];
-  // 버튼이 꺼져 있을 때 왜 꺼졌는지 하단에 알려 준다
-  const footerHint = !article
-    ? ""
-    : !editable
-      ? article.status === "APPROVED"
-        ? "전체 확인과 저장·승인이 완료됐습니다. 이 기사를 게시할 수 있습니다."
-        : `${statusLabel[article.status]} 상태라 수정과 전체 확인 완료를 할 수 없습니다.`
-      : progress.failures.length
-        ? progress.failures[0].message
-        : "원문과 번역을 대조한 뒤 전체 확인 완료를 누르세요. 확인 항목을 모두 체크하고 저장·승인하면 이 기사를 게시할 수 있습니다.";
   // 알림은 잠깐 떴다가 4초 뒤 사라진다
   useEffect(() => {
     if (!notice) return;
@@ -504,6 +520,13 @@ function TranslationWorkspace({
     setActiveId(id);
     setActiveKey("");
     setError("");
+  }
+  function toggleMetadata(field: "category" | "date", done: boolean) {
+    if (!article) return;
+    setMetadataConfirmed((current) => ({
+      ...current,
+      [article.id]: { ...current[article.id], [field]: done },
+    }));
   }
   // 확인 필요 항목 하나를 확인 완료로 체크하거나 해제한다 (임시저장·전체 확인 완료 때 서버에 저장)
   function toggleIssue(issueId: string, done: boolean) {
@@ -576,7 +599,14 @@ function TranslationWorkspace({
         ? await approveArticle(article, reviewEdits(article, sourceDraft))
         : await saveReviewDraft(article, reviewEdits(article, sourceDraft));
       acceptSaved(saved);
-      if (approve) setPublishScope("current");
+      if (approve) {
+        setPublishScope("current");
+        // 전체 확인 완료(승인)는 분류·게시일도 확인한 것으로 처리한다.
+        setMetadataConfirmed((current) => ({
+          ...current,
+          [article.id]: { category: true, date: true },
+        }));
+      }
       setNotice(
         approve
           ? "전체 확인과 저장·승인이 완료됐습니다. 하단의 게시 버튼으로 이 기사를 게시할 수 있습니다."
@@ -649,10 +679,13 @@ function TranslationWorkspace({
     setNotice("");
     let succeeded = 0;
     const failures: typeof publicationErrors = [];
+    const requested = new Set<string>();
+    const latestStatus = new Map<string, Article["status"]>();
     for (const target of publishTargets) {
       try {
         await publishArticle(target.id);
         succeeded++;
+        requested.add(target.id);
       } catch (error) {
         failures.push({
           id: target.id,
@@ -661,14 +694,41 @@ function TranslationWorkspace({
         });
       }
       const latest = await getArticle(target.id).catch(() => null);
-      if (latest) updateArticle(latest);
+      if (latest) {
+        updateArticle(latest);
+        latestStatus.set(latest.id, latest.status);
+      }
     }
-    setNotice(
-      `게시 요청 ${succeeded}건 접수. 게시 현황 화면에서 기사별 결과를 확인할 수 있습니다.`,
-    );
+    const message = `게시 요청 ${succeeded}건 접수. 게시 현황 화면에서 기사별 결과를 확인할 수 있습니다.`;
+    setNotice(message);
     setPublicationErrors(failures);
     running.current = false;
     setBusyLabel("");
+    if (failures.length) return;
+    // 모두 접수되면 아직 게시하지 않은 다음 기사로 바로 넘어간다.
+    const published = (item: Article) =>
+      requested.has(item.id) ||
+      ["PUBLISHING", "PUBLISHED"].includes(
+        latestStatus.get(item.id) ?? item.status,
+      );
+    const current = articles.findIndex((item) => item.id === activeId);
+    const next = [
+      ...articles.slice(current + 1),
+      ...articles.slice(0, current + 1),
+    ].find((item) => !published(item));
+    if (!next) {
+      // 작업 목록의 기사를 모두 게시했으면 번역 목록을 비우고 게시 현황으로 이동한다.
+      clearLastTranslationSelection();
+      navigate("/publications", { state: { notice: message } });
+      return;
+    }
+    if (
+      !filterCategory(articles, categoryFilter).some(
+        (item) => item.id === next.id,
+      )
+    )
+      setCategoryFilter("ALL");
+    switchArticle(next.id);
   }
   function openEditor(key: string) {
     if (!article || !draft || !editable || busy) return;
@@ -857,7 +917,8 @@ function TranslationWorkspace({
             {!visibleArticles.length && <option value="">기사 없음</option>}
             {visibleArticles.map((item, idx) => (
               <option key={item.id} value={item.id}>
-                {idx + 1}. {articleTitle(item)} · {statusLabel[item.status]}
+                {idx + 1}. {shortTitle(articleTitle(item))} ·{" "}
+                {statusLabel[item.status]}
                 {drafts[item.id] && isDraftDirty(item, drafts[item.id])
                   ? " · 수정 중"
                   : ""}
@@ -942,7 +1003,7 @@ function TranslationWorkspace({
         <div className="empty-state">
           {articles.length
             ? "선택한 분류에 기사가 없습니다. 전체 또는 다른 분류를 선택하세요."
-            : "작업할 기사가 없습니다. 수집 화면에서 기사를 선택하고 번역·검증 시작을 눌러 주세요."}
+            : "작업할 기사가 없습니다. 수집 화면에서 기사를 선택하고 번역·승인 시작을 눌러 주세요."}
         </div>
       )}
       {article && draft && working && (
@@ -950,7 +1011,7 @@ function TranslationWorkspace({
           {config && !config.configured && (
             <p className="hint">
               수집 화면에서 API 키와 모델을 연결해 주세요. 저장된 번역의
-              검증·수정은 계속 진행할 수 있습니다.
+              승인·수정은 계속 진행할 수 있습니다.
             </p>
           )}
           {article.translationModel && (
@@ -1143,28 +1204,32 @@ function TranslationWorkspace({
               </header>
               <div className="review-sidebar-scroll">
                 <section
-                  className={`review-metadata-card${checks.find((check) => check.id === "category")?.resolved ? " is-resolved" : ""}`}
+                  className={`review-metadata-card${categoryDone ? " is-resolved" : ""}`}
                   aria-label="기사 분류 확인"
                 >
                   <h3>기사 분류</h3>
                   <p>{categoryLabels[article.category ?? "UNKNOWN"]}</p>
                   {!categoryOpen && (
-                    <button
-                      disabled={
-                        busy ||
-                        ![
-                          "COLLECTED",
-                          "IN_REVIEW",
-                          "NEEDS_CONFIRMATION",
-                          "TRANSLATION_FAILED",
-                          "APPROVED",
-                          "UPLOAD_FAILED",
-                        ].includes(article.status)
-                      }
-                      onClick={() => openCategory()}
-                    >
-                      분류 확인·수정
-                    </button>
+                    <div className="review-card-actions">
+                      <button
+                        disabled={busy || !canEditMetadata(article)}
+                        onClick={() => openCategory()}
+                      >
+                        수정
+                      </button>
+                      {/* 분류가 '미확인'이면 수정하기 전까지 체크할 수 없다 */}
+                      <button
+                        type="button"
+                        className="confirm-toggle"
+                        aria-pressed={categoryDone}
+                        disabled={!editable || busy || !categoryValid}
+                        onClick={() =>
+                          toggleMetadata("category", !categoryDone)
+                        }
+                      >
+                        ✓ 확인했습니다
+                      </button>
+                    </div>
                   )}
                   {categoryOpen && (
                     <div className="metadata-editor">
@@ -1225,7 +1290,7 @@ function TranslationWorkspace({
                   )}
                 </section>
                 <section
-                  className={`review-metadata-card${checks.find((check) => check.id === "source-date")?.resolved ? " is-resolved" : ""}`}
+                  className={`review-metadata-card${dateDone ? " is-resolved" : ""}`}
                   aria-label="원문 게시일 확인"
                 >
                   <h3>원문 게시일</h3>
@@ -1248,22 +1313,24 @@ function TranslationWorkspace({
                       </p>
                     ))}
                   {!sourceDateOpen && (
-                    <button
-                      disabled={
-                        busy ||
-                        ![
-                          "COLLECTED",
-                          "IN_REVIEW",
-                          "NEEDS_CONFIRMATION",
-                          "TRANSLATION_FAILED",
-                          "APPROVED",
-                          "UPLOAD_FAILED",
-                        ].includes(article.status)
-                      }
-                      onClick={() => setSourceDateOpen(true)}
-                    >
-                      게시일 확인·수정
-                    </button>
+                    <div className="review-card-actions">
+                      <button
+                        disabled={busy || !canEditMetadata(article)}
+                        onClick={() => setSourceDateOpen(true)}
+                      >
+                        수정
+                      </button>
+                      {/* 게시일이 없거나 잘못됐으면 수정하기 전까지 체크할 수 없다 */}
+                      <button
+                        type="button"
+                        className="confirm-toggle"
+                        aria-pressed={dateDone}
+                        disabled={!editable || busy || !dateValid}
+                        onClick={() => toggleMetadata("date", !dateDone)}
+                      >
+                        ✓ 확인했습니다
+                      </button>
+                    </div>
                   )}
                   {sourceDateOpen && (
                     <SourceDateDialog
@@ -1378,7 +1445,7 @@ function TranslationWorkspace({
                 title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
                 onClick={completeAllIssues}
               >
-                {progress.approved ? "전체 확인 완료됨" : "전체 확인 완료"}
+                {progress.approved ? "승인 완료" : "전체 확인 완료"}
               </button>
               <span className="footer-divider" aria-hidden="true" />
               <label htmlFor="publish-scope">게시 범위</label>
@@ -1390,7 +1457,7 @@ function TranslationWorkspace({
               >
                 <option value="current">이 기사만</option>
                 <option value="all">
-                  현재 분류 중 검증 완료 ({approved.length}건)
+                  현재 분류 중 승인 완료 ({approved.length}건)
                 </option>
               </select>
               <button
@@ -1405,12 +1472,6 @@ function TranslationWorkspace({
               >
                 게시 ({publishTargets.length}건)
               </button>
-            </div>
-            <div className="footer-help">
-              <details className="footer-guidance">
-                <summary>작업 안내</summary>
-                <p role="status">{footerHint}</p>
-              </details>
             </div>
           </footer>
         </>
@@ -1432,61 +1493,10 @@ function TranslationWorkspace({
               )
             }
           />
-          {issuesOf(editor.key).length > 0 && (
-            <ul className="segment-issues" aria-label="이 문단의 확인 필요">
-              {issuesOf(editor.key).map((issue) => (
-                <li key={issue.id}>{issue.reason}</li>
-              ))}
-            </ul>
-          )}
-          <p className="hint">
-            수정 내용은 임시저장 또는 전체 확인 완료 시 서버에 저장됩니다. 확인
-            필요 항목은 우측 ‘확인해주세요’ 영역에서 ‘확인했습니다’를 눌러
-            주세요.
-          </p>
-          {draft?.entities
-            .filter((entity) =>
-              entity.occurrences.some(
-                (occurrence) => occurrence.key === editor.key,
-              ),
-            )
-            .map((entity) => (
-              <button
-                className="editor-entity"
-                key={entity.id}
-                onClick={() => openEntityEditor(entity)}
-              >
-                {entity.source} · 명칭 수정 (
-                {
-                  entity.occurrences.filter(
-                    (occurrence) => occurrence.role === "name",
-                  ).length
-                }
-                곳)
-              </button>
-            ))}
-          {editorPreview?.changed.map((entity) => (
-            <p className="hint" key={entity.id}>
-              {entity.source} → {entity.canonicalEn}: 연결된 명칭{" "}
-              {
-                entity.occurrences.filter(
-                  (occurrence) => occurrence.role === "name",
-                ).length
-              }
-              곳에 함께 적용됩니다.
-            </p>
-          ))}
           {editorPreview?.error && (
             <p className="error" role="alert">
               {editorPreview.error}
             </p>
-          )}
-          {error && (
-            <ErrorNotice
-              error={error}
-              context="review"
-              articleId={article?.id}
-            />
           )}
           <div className="dialog-actions">
             <button onClick={() => setEditor(null)}>취소</button>

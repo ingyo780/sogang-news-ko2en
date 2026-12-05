@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import HelpDialog from "./HelpDialog";
 import AccountDialog from "./AccountDialog";
 import { useAuth } from "../auth/useAuth";
-import { logout } from "../api/auth";
-import { asApiError } from "../utils/apiError";
 
-// 헤더의 보기 설정 아이콘과 번역·검증 화면이 함께 쓰는 값
+// 헤더의 보기 설정 아이콘과 번역·승인 화면이 함께 쓰는 값
 export type LayoutContext = {
   viewSettingsOpen: boolean;
   setViewSettingsOpen: (open: boolean) => void;
@@ -15,11 +12,8 @@ export type LayoutContext = {
 function Layout() {
   const location = useLocation();
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [logoutError, setLogoutError] = useState("");
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
   const onTranslate = location.pathname === "/translate";
   return (
     <div className={`app-shell${onTranslate ? " app-shell-wide" : ""}`}>
@@ -30,36 +24,16 @@ function Layout() {
             <NavLink to="/" end>
               기사 수집
             </NavLink>
-            <NavLink to="/translate">번역·검증</NavLink>
-            <NavLink to="/publications">검증 완료·게시</NavLink>
+            <NavLink to="/translate">번역·승인</NavLink>
+            <NavLink to="/publications">승인 완료·게시</NavLink>
           </nav>
-          <button className="help-button" onClick={() => setHelpOpen(true)}>
-            도움말
-          </button>
+          {/* 계정 설정 창 안에서 로그아웃한다 (AccountDialog) */}
           <button
             className="help-button"
             onClick={() => setAccountOpen(true)}
-            aria-label="관리자 계정 설정"
+            aria-label="관리자 계정 설정·로그아웃"
           >
             {user?.username}
-          </button>
-          <button
-            className="help-button"
-            disabled={signingOut}
-            onClick={async () => {
-              setSigningOut(true);
-              setLogoutError("");
-              try {
-                await logout();
-                setUser(null);
-              } catch (cause) {
-                setLogoutError(asApiError(cause).message);
-              } finally {
-                setSigningOut(false);
-              }
-            }}
-          >
-            {signingOut ? "로그아웃 중…" : "로그아웃"}
           </button>
           {onTranslate && (
             <button
@@ -87,17 +61,11 @@ function Layout() {
           )}
         </div>
       </header>
-      {logoutError && (
-        <p className="error" role="alert">
-          {logoutError}
-        </p>
-      )}
       <Outlet
         context={
           { viewSettingsOpen, setViewSettingsOpen } satisfies LayoutContext
         }
       />
-      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
     </div>
   );

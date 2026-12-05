@@ -47,23 +47,36 @@ const labels = {
   WAITING_CREDENTIALS: "API 재연결 대기",
 };
 
+function clearStoredRequest(requestId: string) {
+  try {
+    if (loadRequest()?.requestId === requestId)
+      localStorage.removeItem(storageKey);
+  } catch {
+    /* 저장소를 쓸 수 없으면 지울 것도 없다. */
+  }
+}
+
 export default function AutomaticPublicationPanel({
   articleIds,
   disabled,
+  notice,
   onComplete,
   configuration,
 }: {
   articleIds: string[];
   disabled: boolean;
+  // 버튼이 꺼진 이유 등 버튼 바로 아래에 보여줄 안내
+  notice?: string;
   onComplete: () => void;
   configuration: TranslationConfiguration | null;
 }) {
   const [request, setRequest] = useState(loadRequest);
-  const [history, setHistory] = useState<
-    import("../api/articles").AutomaticPublicationSummary[] | null
-  >(null);
+  // 서버에서 진행 중인 자동 게시 작업을 확인했는지
+  const [ready, setReady] = useState(false);
   const [historyRetry, setHistoryRetry] = useState(0);
   const [historyError, setHistoryError] = useState<ApiError | null>(null);
+  // 진행 상황을 보여줄 작업: 이 화면에서 시작했거나 아직 진행 중인 작업만 (지난 결과는 숨김)
+  const live = useRef<string | null>(null);
   const [job, setJob] = useState<AutomaticPublicationBatch | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [tick, setTick] = useState(0);
@@ -78,15 +91,24 @@ export default function AutomaticPublicationPanel({
     void getAutomaticPublications()
       .then((batches) => {
         if (!active) return;
-        setHistory(batches);
+        setReady(true);
         setHistoryError(null);
-        const latest = batches.find((batch) => !batch.completed) ?? batches[0];
+        // 이 브라우저에서 보낸 요청이 아직 끝나지 않았으면(또는 서버에 아직 없으면) 이어서 처리하고,
+        // 이미 끝난 작업은 보여주지 않는다. 그 밖에는 진행 중인 작업만 이어서 보여준다.
+        const local = loadRequest();
+        const known = local
+          ? batches.find((batch) => batch.id === local.requestId)
+          : undefined;
+        if (local && !known?.completed) {
+          setRequest(local);
+          return;
+        }
+        if (local) clearStoredRequest(local.requestId);
+        const unfinished = batches.find((batch) => !batch.completed);
         setRequest(
-          (current) =>
-            current ??
-            (latest
-              ? { requestId: latest.id, articleIds: latest.articleIds }
-              : null),
+          unfinished
+            ? { requestId: unfinished.id, articleIds: unfinished.articleIds }
+            : null,
         );
       })
       .catch((cause) => {
@@ -98,7 +120,7 @@ export default function AutomaticPublicationPanel({
   }, [historyRetry]);
 
   useEffect(() => {
-    if (!request || !history) return;
+    if (!request || !ready) return;
     let active = true;
     let timer: number | undefined;
     let registered = false;
@@ -117,6 +139,15 @@ export default function AutomaticPublicationPanel({
         }
         registered = true;
         if (!active) return;
+        if (!value.completed) live.current = value.id;
+        else if (live.current !== value.id) {
+          // 화면을 열기 전에 이미 끝난 작업: 결과를 보여주지 않는다.
+          clearStoredRequest(value.id);
+          setRequest(null);
+          setJob(null);
+          submitting.current = false;
+          return;
+        }
         setJob(value);
         setError(null);
         submitting.current = false;
@@ -137,7 +168,7 @@ export default function AutomaticPublicationPanel({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [request, tick, onComplete, history]);
+  }, [request, tick, onComplete, ready]);
 
   function start() {
     if (!articleIds.length || submitting.current || running) return;
@@ -154,17 +185,7 @@ export default function AutomaticPublicationPanel({
     }
     setError(null);
     setJob(null);
-    setHistory((current) =>
-      [
-        {
-          id: value.requestId,
-          articleIds: value.articleIds,
-          createdAt: new Date().toISOString(),
-          completed: false,
-        },
-        ...(current ?? []),
-      ].slice(0, 20),
-    );
+    live.current = value.requestId;
     setRequest(value);
   }
   function cancelRemaining() {
@@ -205,52 +226,12 @@ export default function AutomaticPublicationPanel({
           onRetry={() => setHistoryRetry((value) => value + 1)}
         />
       )}
-      {!history && !historyError && (
+      {!ready && !historyError && (
         <p role="status">자동 게시 기록을 불러오고 있습니다.</p>
-      )}
-      {!!history?.length && (
-        <label>
-          최근 자동 게시 작업
-          <select
-            value={
-              history.some((entry) => entry.id === request?.requestId)
-                ? request?.requestId
-                : ""
-            }
-            onChange={(event) => {
-              const selected = history.find(
-                (entry) => entry.id === event.target.value,
-              );
-              if (selected) {
-                setJob(null);
-                setError(null);
-                setRequest({
-                  requestId: selected.id,
-                  articleIds: selected.articleIds,
-                });
-              }
-            }}
-          >
-            <option value="" disabled>
-              작업 선택
-            </option>
-            {history.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {new Date(entry.createdAt).toLocaleString("ko-KR", {
-                  timeZone: "Asia/Seoul",
-                })}{" "}
-                · {entry.articleIds.length}건 ·{" "}
-                {(entry.id === job?.id ? job.completed : entry.completed)
-                  ? "종료"
-                  : "진행 중"}
-              </option>
-            ))}
-          </select>
-        </label>
       )}
       <button
         className="automatic-publish-button"
-        disabled={!history || running || (!pending && disabled)}
+        disabled={!ready || running || (!pending && disabled)}
         onClick={
           job?.waitingForCredentials
             ? () => {
@@ -278,8 +259,9 @@ export default function AutomaticPublicationPanel({
             ? "번역 및 즉시 게시 진행 중…"
             : pending
               ? "자동 게시 진행 상태 다시 조회"
-              : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
+              : "선택 기사 번역 및 즉시 게시 (승인 미실시)"}
       </button>
+      {notice && !pending && <p className="error blocked-reason">{notice}</p>}
       {job?.translationModel && (
         <p className="hint">
           작업 모델: {job.translationProvider} · {job.translationModel}

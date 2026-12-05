@@ -3,12 +3,16 @@ import WorkspaceDialog from "./WorkspaceDialog";
 import ErrorNotice from "./ErrorNotice";
 import { getCollectionHistory } from "../api/articles";
 import type {
-  ArticleStatus,
   ArticleCategory,
   CollectionHistoryItem,
   CollectedArticle,
 } from "../types";
-import { formatDate, statusLabel } from "../utils/articleStatus";
+import {
+  formatDate,
+  statusGroups,
+  statusLabel,
+  type StatusGroupId,
+} from "../utils/articleStatus";
 import { asApiError, ApiError } from "../utils/apiError";
 import { categoryLabels } from "../utils/articleCategory";
 
@@ -23,7 +27,8 @@ export default function CollectionHistoryDialog({
 }) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<ArticleStatus | "">("");
+  const [status, setStatus] = useState<StatusGroupId | "">("");
+  const statuses = statusGroups.find((group) => group.id === status)?.statuses;
   const [category, setCategory] = useState<ArticleCategory | "">("");
   const [items, setItems] = useState<CollectionHistoryItem[]>([]);
   const [selected, setSelected] = useState<Record<string, CollectedArticle>>(
@@ -46,7 +51,7 @@ export default function CollectionHistoryDialog({
         if (active) setLoading(true);
         return getCollectionHistory({
           q: search,
-          status: status || undefined,
+          statuses,
           category: category || undefined,
         });
       })
@@ -66,7 +71,7 @@ export default function CollectionHistoryDialog({
     return () => {
       active = false;
     };
-  }, [search, status, category, reload]);
+  }, [search, statuses, category, reload]);
   async function more() {
     if (!after || loading) return;
     const current = generation.current;
@@ -74,7 +79,7 @@ export default function CollectionHistoryDialog({
     try {
       const page = await getCollectionHistory({
         q: search,
-        status: status || undefined,
+        statuses,
         category: category || undefined,
         after,
       });
@@ -146,13 +151,13 @@ export default function CollectionHistoryDialog({
             value={status}
             onChange={(event) => {
               setLoading(true);
-              setStatus(event.target.value as ArticleStatus | "");
+              setStatus(event.target.value as StatusGroupId | "");
             }}
           >
             <option value="">전체</option>
-            {Object.entries(statusLabel).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {statusGroups.map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.label}
               </option>
             ))}
           </select>

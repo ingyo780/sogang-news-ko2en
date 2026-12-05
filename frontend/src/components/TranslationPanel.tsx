@@ -23,6 +23,10 @@ export default function TranslationPanel({
   const { config } = useTranslationConfiguration();
   const [listOpen, setListOpen] = useState(false);
   const needsTranslation = targets.some((article) => !article.titleEn);
+  // 게시 완료 기사가 섞여 있으면 번역·승인 시작과 즉시 게시를 모두 막는다.
+  const publishedCount = targets.filter(
+    (article) => article.status === "PUBLISHED",
+  ).length;
   function openWorkspace() {
     if (!targets.length) return;
     let query: URLSearchParams;
@@ -58,12 +62,15 @@ export default function TranslationPanel({
         aria-controls="translation-targets"
         onClick={() => setListOpen((value) => !value)}
       >
-        번역·검증할 기사{" "}
+        번역·승인할 기사{" "}
         <strong className="target-count">{targets.length}</strong>건
         <span className="toggle-icon" aria-hidden="true">
           ▾
         </span>
       </button>
+      <p className="hint target-hint">
+        번역 완료된 기사는 토큰을 소모하지 않습니다.
+      </p>
       {listOpen && (
         <div id="translation-targets" className="target-list">
           {!targets.length && (
@@ -91,16 +98,26 @@ export default function TranslationPanel({
       )}
       <button
         className="translate-button primary-button"
-        disabled={!targets.length || (needsTranslation && !config?.configured)}
+        disabled={
+          !targets.length ||
+          publishedCount > 0 ||
+          (needsTranslation && !config?.configured)
+        }
         onClick={openWorkspace}
       >
-        선택 기사 번역·검증 시작 ({targets.length}건)
+        선택 기사 번역·승인 시작 ({targets.length}건)
       </button>
       <AutomaticPublicationPanel
         configuration={config}
         articleIds={targets.map((article) => article.id)}
+        notice={
+          publishedCount
+            ? `게시 완료된 기사 ${publishedCount}건이 선택에 포함돼 있습니다. 선택에서 빼 주세요.`
+            : undefined
+        }
         disabled={
           !targets.length ||
+          publishedCount > 0 ||
           (targets.some(
             (article) =>
               ["COLLECTED", "TRANSLATION_FAILED", "REJECTED"].includes(
