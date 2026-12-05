@@ -29,7 +29,7 @@ export default function RestoreDialog({
         작업이 안 된 기사가 {count}건 있습니다. 불러올까요?
       </h2>
       <p id="restore-dialog-description" className="hint">
-        번역을 시작했지만 검증을 마치지 않은 기사입니다. 아니오를 누르면 작업
+        번역을 시작했지만 승인을 마치지 않은 기사입니다. 아니오를 누르면 작업
         목록을 비우고 새로 시작합니다. 기사는 수집 이력에 그대로 남습니다.
       </p>
       <div className="dialog-actions">

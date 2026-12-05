@@ -121,15 +121,18 @@ export function getArticle(id: string): Promise<Article> {
 export function getCollectionHistory(
   query: {
     q?: string;
-    status?: ArticleStatus;
+    // 상태 묶음 필터: 여러 상태를 쉼표로 이어 보낸다.
+    statuses?: readonly ArticleStatus[];
     category?: ArticleCategory;
     after?: string;
     limit?: number;
   } = {},
 ): Promise<{ items: CollectionHistoryItem[]; nextCursor: string | null }> {
+  const { statuses, ...rest } = query;
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query))
+  for (const [key, value] of Object.entries(rest))
     if (value) params.set(key, String(value));
+  if (statuses?.length) params.set("status", statuses.join(","));
   return request(`/api/collection/history?${params}`);
 }
 export interface BatchInput {

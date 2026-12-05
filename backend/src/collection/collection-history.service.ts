@@ -35,7 +35,8 @@ export class CollectionHistoryService {
     const conditions: Prisma.CollectionHistoryWhereInput[] = [];
     if (query.category)
       conditions.push({ article: { category: query.category } });
-    if (query.status) conditions.push({ article: { status: query.status } });
+    if (query.status?.length)
+      conditions.push({ article: { status: { in: query.status } } });
     if (query.q)
       conditions.push({
         OR: [

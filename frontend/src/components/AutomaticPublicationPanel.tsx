@@ -278,7 +278,7 @@ export default function AutomaticPublicationPanel({
             ? "번역 및 즉시 게시 진행 중…"
             : pending
               ? "자동 게시 진행 상태 다시 조회"
-              : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
+              : "선택 기사 번역 및 즉시 게시 (승인 미실시)"}
       </button>
       {job?.translationModel && (
         <p className="hint">

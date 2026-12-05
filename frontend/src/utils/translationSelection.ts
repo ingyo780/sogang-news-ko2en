@@ -1,5 +1,5 @@
 const prefix = "sogang.translation-selection.";
-// 수집 화면에서 마지막으로 '번역·검증 시작'한 선택 (이번 세션에만 유지)
+// 수집 화면에서 마지막으로 '번역·승인 시작'한 선택 (이번 세션에만 유지)
 const lastSelectionKey = "sogang.session.translation-selection.last.v1";
 const isUuid = (value: unknown): value is string =>
   typeof value === "string" &&
@@ -17,7 +17,20 @@ export function saveTranslationSelection(
   sessionStorage.setItem(lastSelectionKey, id);
   return id;
 }
-// 상단 메뉴처럼 기사 지정 없이 번역·검증 화면을 열면 마지막 선택을 보여준다.
+// 작업 목록을 모두 게시하면 번역 목록을 비운다 (메뉴로 열면 빈 화면).
+export function clearLastTranslationSelection() {
+  try {
+    const last = sessionStorage.getItem(lastSelectionKey);
+    if (isUuid(last)) {
+      sessionStorage.removeItem(prefix + last);
+      sessionStorage.removeItem(prefix + last + ".settings");
+    }
+    sessionStorage.removeItem(lastSelectionKey);
+  } catch {
+    // sessionStorage를 쓸 수 없으면 비울 것도 없다.
+  }
+}
+// 상단 메뉴처럼 기사 지정 없이 번역·승인 화면을 열면 마지막 선택을 보여준다.
 export function withLastTranslationSelection(
   params: URLSearchParams,
 ): URLSearchParams {

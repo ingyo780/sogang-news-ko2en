@@ -3,6 +3,8 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import type { ArticlesService } from '../articles/articles.service.js';
 import type { ArticleResponse } from '../articles/article.types.js';
 import { ListCollectionHistoryDto } from './dto/list-collection-history.dto.js';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
 function setup() {
   const prisma = {
@@ -65,9 +67,16 @@ describe('collection history', () => {
       Object.assign(new ListCollectionHistoryDto(), {
         limit: 1,
         q: '제목',
-        status: 'APPROVED',
+        status: ['APPROVED', 'PUBLISHED'],
       }),
     );
+    expect(prisma.collectionHistory.findMany.mock.calls[0][0]).toMatchObject({
+      where: {
+        AND: expect.arrayContaining([
+          { article: { status: { in: ['APPROVED', 'PUBLISHED'] } } },
+        ]) as unknown,
+      },
+    });
     expect(result.items[0]).toMatchObject({
       article: { status: 'APPROVED' },
       collectionOrigin: 'legacy',
@@ -93,6 +102,27 @@ describe('collection history', () => {
       orderBy: [{ lastCollectedAt: 'desc' }, { articleId: 'desc' }],
     });
   });
+  it.each([
+    ['APPROVED', ['APPROVED']],
+    [
+      'IN_REVIEW, NEEDS_CONFIRMATION,REJECTED',
+      ['IN_REVIEW', 'NEEDS_CONFIRMATION', 'REJECTED'],
+    ],
+  ])(
+    'accepts one or several comma-separated statuses %j',
+    async (status, expected) => {
+      const value = plainToInstance(ListCollectionHistoryDto, { status });
+      expect(await validate(value)).toHaveLength(0);
+      expect(value.status).toEqual(expected);
+    },
+  );
+  it.each(['', 'APPROVED,NOPE', ','])(
+    'rejects unknown or empty status filters %j',
+    async (status) => {
+      const value = plainToInstance(ListCollectionHistoryDto, { status });
+      expect(await validate(value)).not.toHaveLength(0);
+    },
+  );
   it('rejects malformed history cursors before querying', async () => {
     const { service, prisma } = setup();
     await expect(

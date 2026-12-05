@@ -38,10 +38,16 @@ function remember(input: SavedInput) {
 export default function PeriodCollectionPanel({
   onCollected,
   onRunningChange,
+  onSubmit,
+  onProblem,
 }: {
   // 수집이 끝나면 작업 목록을 이 기간의 기사로 교체한다.
   onCollected: (values: CollectedArticle[]) => void;
   onRunningChange?: (running: boolean) => void;
+  // 수집 버튼을 눌렀을 때 (기사 수집 묶음을 접는다)
+  onSubmit?: () => void;
+  // 오류·수집 실패가 생겼을 때 (접힌 묶음을 다시 펼쳐 안내를 보여준다)
+  onProblem?: () => void;
 }) {
   const [input, setInput] = useState(loadInput);
   const [startDate, setStartDate] = useState(input?.startDate ?? "");
@@ -116,6 +122,7 @@ export default function PeriodCollectionPanel({
   async function collect() {
     if (submitted.current) return;
     submitted.current = true;
+    onSubmit?.();
     setSubmitting(true);
     setError(null);
     const next: SavedInput =
@@ -146,6 +153,10 @@ export default function PeriodCollectionPanel({
   }
   const success = (job?.counts.EXTRACTED ?? 0) + (job?.counts.DATABASE ?? 0);
   const failed = job?.counts.FAILED ?? 0;
+  const problem = !!error || !!job?.error || failed > 0;
+  useEffect(() => {
+    if (problem) onProblem?.();
+  }, [problem, onProblem]);
   return (
     <div className="period-panel">
       <form

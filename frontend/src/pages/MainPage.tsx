@@ -90,7 +90,7 @@ function MainPage() {
     writeSessionFlag(hidePublishedKey, hidePublished);
   }, [hidePublished]);
 
-  // 재시작 후 첫 진입: 지난 목록에서 번역을 시작했지만 검증 전인 기사가 있으면 복구를 묻는다.
+  // 재시작 후 첫 진입: 지난 목록에서 번역을 시작했지만 승인 전인 기사가 있으면 복구를 묻는다.
   useEffect(() => {
     if (sessionReady) return;
     let active = true;
@@ -254,6 +254,8 @@ function MainPage() {
       setError(new ApiError("INVALID_ARTICLE_URL", (error as Error).message));
       return;
     }
+    // 가져오기를 누르면 기사 수집 묶음을 접고, 오류가 나면 다시 펼쳐 보여준다.
+    setCollectionOpen(false);
     const existing = articles.find(
       (article) => article.sourceUrl === normalized,
     );
@@ -277,6 +279,7 @@ function MainPage() {
       );
     } catch (error) {
       setError(asApiError(error));
+      setCollectionOpen(true);
     } finally {
       collecting.current = false;
       setLoading(false);
@@ -311,6 +314,13 @@ function MainPage() {
     () => setRestoreTick((value) => value + 1),
     [],
   );
+  const closeCollection = useCallback(() => setCollectionOpen(false), []);
+  const openCollection = useCallback(() => setCollectionOpen(true), []);
+  const allVisibleSelected =
+    visibleArticles.length > 0 &&
+    visibleArticles.every((article) =>
+      workspace.selectedIds.includes(article.id),
+    );
 
   return (
     <main>
@@ -355,7 +365,11 @@ function MainPage() {
                 URL 입력
               </button>
             </div>
-            <form ref={urlForm} onSubmit={handleCollect} hidden={mode !== "url"}>
+            <form
+              ref={urlForm}
+              onSubmit={handleCollect}
+              hidden={mode !== "url"}
+            >
               <label htmlFor="article-url">개별 기사 URL</label>
               <input
                 id="article-url"
@@ -379,6 +393,8 @@ function MainPage() {
               <PeriodCollectionPanel
                 onCollected={replaceWithPeriod}
                 onRunningChange={setPeriodRunning}
+                onSubmit={closeCollection}
+                onProblem={openCollection}
               />
             </div>
             <div className="feedback" role="status" aria-live="polite">
@@ -426,31 +442,21 @@ function MainPage() {
             onToggle={toggleArticle}
           />
           <div className="list-actions">
+            {/* 보이는 기사가 모두 선택돼 있으면 '전체 해제', 아니면 '전체 선택' */}
             <button
               type="button"
               disabled={!visibleArticles.length}
-              onClick={() =>
+              onClick={() => {
+                const ids = visibleArticles.map((article) => article.id);
                 setWorkspace((old) => ({
                   ...old,
-                  selectedIds: [
-                    ...new Set([
-                      ...old.selectedIds,
-                      ...visibleArticles.map((article) => article.id),
-                    ]),
-                  ],
-                }))
-              }
+                  selectedIds: allVisibleSelected
+                    ? old.selectedIds.filter((id) => !ids.includes(id))
+                    : [...new Set([...old.selectedIds, ...ids])],
+                }));
+              }}
             >
-              전체 선택
-            </button>
-            <button
-              type="button"
-              disabled={!targets.length}
-              onClick={() =>
-                setWorkspace((old) => ({ ...old, selectedIds: [] }))
-              }
-            >
-              전체 해제
+              {allVisibleSelected ? "전체 해제" : "전체 선택"}
             </button>
             <button
               type="button"

@@ -11,13 +11,14 @@ import { formatDate, statusLabel } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
 import ErrorNotice from "../components/ErrorNotice";
 import { ApiError, asApiError } from "../utils/apiError";
+import { fromControl } from "../utils/clickTarget";
 import CategoryTabs from "../components/CategoryTabs";
 import { categoryLabels, filterCategory } from "../utils/articleCategory";
 import type { CategoryFilter } from "../utils/articleCategory";
 
 type Tab = "ready" | "publishing" | "published" | "failed";
 const tabs: { id: Tab; label: string; statuses: ArticleStatus[] }[] = [
-  { id: "ready", label: "검증 완료", statuses: ["APPROVED"] },
+  { id: "ready", label: "승인 완료", statuses: ["APPROVED"] },
   { id: "publishing", label: "게시 중", statuses: ["PUBLISHING"] },
   { id: "published", label: "게시 완료", statuses: ["PUBLISHED"] },
   {
@@ -52,6 +53,18 @@ export default function PublicationsPage() {
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const running = useRef(false);
+  // 단계가 상위, 분류가 하위: 단계를 바꾸면 분류는 '전체'로 돌아간다.
+  function changeTab(next: Tab) {
+    setTab(next);
+    setCategory("ALL");
+  }
+  function toggleSelected(id: string) {
+    setSelected((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
+  }
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
@@ -142,7 +155,7 @@ export default function PublicationsPage() {
     setActionErrors(failures);
     setSelected(failures.map((failure) => failure.id));
     setRefresh((value) => value + 1);
-    if (succeeded && !failures.length) setTab("publishing");
+    if (succeeded && !failures.length) changeTab("publishing");
     running.current = false;
     setBusy(false);
   }
@@ -190,7 +203,7 @@ export default function PublicationsPage() {
       let job = await getPublication(id);
       if (job.state === "UNKNOWN") job = await reconcilePublication(id);
       setJobs((current) => ({ ...current, [id]: job }));
-      setTab(
+      changeTab(
         job.state === "PUBLISHED"
           ? "published"
           : job.state === "FAILED" || job.state === "UNKNOWN"
@@ -214,34 +227,19 @@ export default function PublicationsPage() {
       setBusy(false);
     }
   }
-  const filteredArticles = filterCategory(articles, category);
-  const rows = filteredArticles.filter((article) =>
+  // 단계별 기사 → 그 안에서 분류별로 나눈다.
+  const stageArticles = articles.filter((article) =>
     tabs.find((item) => item.id === tab)!.statuses.includes(article.status),
   );
-  const ready = filteredArticles.filter(
-    (article) => article.status === "APPROVED",
+  const rows = filterCategory(stageArticles, category);
+  const ready = filterCategory(
+    articles.filter((article) => article.status === "APPROVED"),
+    category,
   );
   const allSelected =
     ready.length > 0 && ready.every((article) => selected.includes(article.id));
   return (
     <main>
-      <h1>검증 완료·게시</h1>
-      <p className="page-description">
-        검증이 끝난 기사를 선택해 홈페이지에 게시하세요. 게시 중에는 결과가
-        자동으로 갱신됩니다.
-      </p>
-      <div className="detail-actions">
-        <button
-          disabled={busy || loading}
-          onClick={() => {
-            setLoading(true);
-            setRefresh((value) => value + 1);
-          }}
-        >
-          목록 새로고침
-        </button>
-        <Link to="/review">검증 대기 목록</Link>
-      </div>
       {notice && (
         <p className="success-notice" role="status">
           {notice}
@@ -277,20 +275,18 @@ export default function PublicationsPage() {
           <button
             key={item.id}
             aria-pressed={tab === item.id}
-            onClick={() => setTab(item.id)}
+            onClick={() => changeTab(item.id)}
           >
-            {item.label} (
-            {
-              filteredArticles.filter((article) =>
+            {`${item.label} (${
+              articles.filter((article) =>
                 item.statuses.includes(article.status),
               ).length
-            }
-            )
+            })`}
           </button>
         ))}
       </div>
       <CategoryTabs
-        articles={articles}
+        articles={stageArticles}
         value={category}
         disabled={busy}
         onChange={(value) => {
@@ -300,19 +296,16 @@ export default function PublicationsPage() {
       />
       {tab === "ready" && (
         <div className="selection-toolbar">
-          <label>
-            <input
-              type="checkbox"
-              checked={allSelected}
-              disabled={busy || !ready.length || loading}
-              onChange={() =>
-                setSelected(
-                  allSelected ? [] : ready.map((article) => article.id),
-                )
-              }
-            />{" "}
-            전체 선택
-          </label>
+          {/* 모두 선택돼 있으면 '전체 해제', 아니면 '전체 선택' */}
+          <button
+            type="button"
+            disabled={busy || loading || !ready.length}
+            onClick={() =>
+              setSelected(allSelected ? [] : ready.map((article) => article.id))
+            }
+          >
+            {allSelected ? "전체 해제" : "전체 선택"}
+          </button>
           <button
             className="primary-button"
             disabled={busy || !selected.length || loading}
@@ -331,41 +324,68 @@ export default function PublicationsPage() {
       <ul className="workflow-list">
         {rows.map((article) => {
           const job = jobs[article.id];
+          // 승인 완료 기사는 박스 전체를 눌러 선택한다 (제목 링크·버튼은 제외).
+          const selectable = article.status === "APPROVED" && !busy && !loading;
+          const isSelected = selected.includes(article.id);
+          const failedStatus = ["UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(
+            article.status,
+          );
+          const published = article.status === "PUBLISHED";
           return (
-            <li key={article.id} className="workflow-card">
+            <li
+              key={article.id}
+              className={`workflow-card${selectable ? " selectable" : ""}${isSelected ? " selected" : ""}`}
+              onClick={(event) => {
+                if (selectable && !fromControl(event))
+                  toggleSelected(article.id);
+              }}
+            >
               {article.status === "APPROVED" && (
                 <input
+                  className="visually-hidden"
                   type="checkbox"
                   aria-label={`${article.titleKo} 게시 선택`}
-                  checked={selected.includes(article.id)}
+                  checked={isSelected}
                   disabled={busy || loading}
-                  onChange={() =>
-                    setSelected((current) =>
-                      current.includes(article.id)
-                        ? current.filter((id) => id !== article.id)
-                        : [...current, article.id],
-                    )
-                  }
+                  onChange={() => toggleSelected(article.id)}
                 />
               )}
               {article.thumbnailUrl && (
                 <img className="thumbnail" src={article.thumbnailUrl} alt="" />
               )}
               <div className="workflow-content">
-                <span className="status-badge">
-                  {statusLabel[article.status]}
-                </span>
                 <span className="category-badge">
                   {categoryLabels[article.category ?? "UNKNOWN"]}
                 </span>
-                <h2>
-                  <Link to={`/articles/${article.id}`}>{article.titleKo}</Link>
-                </h2>
-                <p className="preserve-lines">{article.titleEn}</p>
+                {published ? (
+                  // 게시 완료: 영문 제목만 보여주고, 누르면 게시된 기사로 이동한다.
+                  <h2 lang="en">
+                    {article.publishedUrl ? (
+                      <a
+                        href={article.publishedUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {article.titleEn || article.titleKo}
+                      </a>
+                    ) : (
+                      article.titleEn || article.titleKo
+                    )}
+                  </h2>
+                ) : (
+                  <>
+                    <h2>
+                      <Link to={`/articles/${article.id}`}>
+                        {article.titleKo}
+                      </Link>
+                    </h2>
+                    <p className="preserve-lines">{article.titleEn}</p>
+                  </>
+                )}
                 <p className="hint">
                   {job?.reviewMode === "SKIPPED"
-                    ? "검증 미실시 · 자동 게시"
-                    : `검증 완료: ${formatDate(article.reviewedAt)}`}
+                    ? "승인 미실시 · 자동 게시"
+                    : `승인 완료: ${formatDate(article.reviewedAt)}`}
                   {` · 원문 게시일: ${formatDate(article.publishedAt)}`}
                 </p>
                 {job && (
@@ -403,27 +423,26 @@ export default function PublicationsPage() {
                   />
                 )}
               </div>
-              <div className="card-actions">
-                <Link to={`/articles/${article.id}`}>내용 확인</Link>
-                {article.publishedUrl && (
-                  <a
-                    href={article.publishedUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    게시된 기사 보기
-                  </a>
-                )}
-                {["UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(
-                  article.status,
-                ) && (
-                  <button disabled={busy} onClick={() => retry(article)}>
-                    {article.status === "UPLOAD_UNKNOWN"
-                      ? "게시 결과 확인"
-                      : "게시 재시도"}
-                  </button>
-                )}
-              </div>
+              {((article.publishedUrl && !published) || failedStatus) && (
+                <div className="card-actions">
+                  {article.publishedUrl && !published && (
+                    <a
+                      href={article.publishedUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      게시된 기사 보기
+                    </a>
+                  )}
+                  {failedStatus && (
+                    <button disabled={busy} onClick={() => retry(article)}>
+                      {article.status === "UPLOAD_UNKNOWN"
+                        ? "게시 결과 확인"
+                        : "게시 재시도"}
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

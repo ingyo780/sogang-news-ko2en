@@ -58,7 +58,7 @@ export default function TranslationPanel({
         aria-controls="translation-targets"
         onClick={() => setListOpen((value) => !value)}
       >
-        번역·검증할 기사{" "}
+        번역·승인할 기사{" "}
         <strong className="target-count">{targets.length}</strong>건
         <span className="toggle-icon" aria-hidden="true">
           ▾
@@ -94,7 +94,7 @@ export default function TranslationPanel({
         disabled={!targets.length || (needsTranslation && !config?.configured)}
         onClick={openWorkspace}
       >
-        선택 기사 번역·검증 시작 ({targets.length}건)
+        선택 기사 번역·승인 시작 ({targets.length}건)
       </button>
       <AutomaticPublicationPanel
         configuration={config}

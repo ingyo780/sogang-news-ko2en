@@ -12,7 +12,7 @@ export default function CategoryTabs({
   value: CategoryFilter;
   onChange: (value: CategoryFilter) => void;
   disabled?: boolean;
-  // 버튼 묶음 대신 드롭다운 하나로 표시 (번역·검증 화면)
+  // 버튼 묶음 대신 드롭다운 하나로 표시 (번역·승인 화면)
   asSelect?: boolean;
 }) {
   const filters: CategoryFilter[] = ["ALL", "NEWS", "PEOPLE", "RESEARCH"];

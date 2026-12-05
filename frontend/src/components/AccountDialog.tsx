@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
-import { getActivity, getUsage, updateAccount } from "../api/auth";
+import { getActivity, getUsage, logout, updateAccount } from "../api/auth";
 import type { Activity, Usage } from "../api/auth";
 import { useAuth } from "../auth/useAuth";
 import { asApiError } from "../utils/apiError";
+import { endSession } from "../utils/sessionState";
 import WorkspaceDialog from "./WorkspaceDialog";
 
 const actions: Record<string, string> = {
   LOGIN: "로그인",
   LOGOUT: "로그아웃",
   ACCOUNT_UPDATED: "계정 정보 변경",
-  ARTICLE_APPROVED: "기사 검증 승인",
+  ARTICLE_APPROVED: "기사 승인",
   PUBLICATION_REQUESTED: "게시 요청",
-  AUTOMATIC_PUBLICATION_REQUESTED: "검증 생략 자동 게시 요청",
+  AUTOMATIC_PUBLICATION_REQUESTED: "승인 생략 자동 게시 요청",
   AUTOMATIC_PUBLICATION_RESUMED: "자동 게시 재개",
   AUTOMATIC_PUBLICATION_CANCELLED: "자동 게시 취소",
 };
@@ -32,6 +33,22 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
   const [usage, setUsage] = useState<Usage[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setLogoutError("");
+    try {
+      await logout();
+      // 다시 로그인하면 재시작으로 보고 작업 목록을 비운다.
+      endSession();
+      setUser(null);
+    } catch (cause) {
+      setLogoutError(asApiError(cause).message);
+      setSigningOut(false);
+    }
+  }
   useEffect(() => {
     if (tab === "account") return;
     let active = true;
@@ -249,6 +266,20 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
           </ul>
         </>
       )}
+      <div className="account-logout">
+        {logoutError && (
+          <p className="error" role="alert">
+            {logoutError}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={signingOut || busy}
+          onClick={() => void signOut()}
+        >
+          {signingOut ? "로그아웃 중…" : "로그아웃"}
+        </button>
+      </div>
     </WorkspaceDialog>
   );
 }

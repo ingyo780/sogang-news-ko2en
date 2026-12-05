@@ -10,7 +10,7 @@ export const workspaceKey = "sogang.session.collection-workspace.v1";
 // 마지막으로 쓰던 작업 목록 (localStorage: 재시작 후 복구 팝업에 사용)
 export const lastWorkspaceKey = "sogang.collection-workspace.v1";
 
-// 복구 팝업에서 '작업이 안 된 기사'로 세는 상태: 번역을 시작했지만 검증 전인 기사
+// 복구 팝업에서 '작업이 안 된 기사'로 세는 상태: 번역을 시작했지만 승인 전인 기사
 export const unfinishedStatuses: readonly ArticleStatus[] = [
   "TRANSLATING",
   "TRANSLATION_FAILED",

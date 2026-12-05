@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CollectedArticle } from "../types";
-import { statusLabel } from "../utils/articleStatus";
+import { statusGroupOf } from "../utils/articleStatus";
 import { categoryLabels } from "../utils/articleCategory";
 
 interface Props {
@@ -35,6 +35,15 @@ function Thumbnail({ url }: { url: string | null }) {
   ) : (
     <span className="thumbnail thumbnail-placeholder">이미지 없음</span>
   );
+}
+
+// 작업 목록에는 번역 완료(회색)·승인 완료(초록)·게시 완료(파랑) 라벨만 보여준다.
+const labeledGroups = ["translated", "approved", "published"];
+
+function StateBadge({ status }: { status: CollectedArticle["status"] }) {
+  const group = statusGroupOf(status);
+  if (!group || !labeledGroups.includes(group.id)) return null;
+  return <span className={`state-badge ${group.id}`}>{group.label}</span>;
 }
 
 export default function ArticleList({
@@ -87,8 +96,10 @@ export default function ArticleList({
               ref={article.id === highlightedId ? highlightedRow : undefined}
               className={`article-row${selectedUrls.includes(article.sourceUrl) ? " selected" : ""}${article.id === highlightedId ? " highlighted" : ""}`}
             >
+              {/* 박스 전체를 눌러 선택한다. 체크박스는 키보드·화면낭독기용으로만 남겨 숨긴다. */}
               <label>
                 <input
+                  className="visually-hidden"
                   type="checkbox"
                   checked={selectedUrls.includes(article.sourceUrl)}
                   onChange={() => onToggle(article.sourceUrl)}
@@ -106,11 +117,7 @@ export default function ArticleList({
                     <span className="category-badge">
                       {categoryLabels[article.category ?? "UNKNOWN"]}
                     </span>
-                    {article.status === "PUBLISHED" && (
-                      <span className="published-badge">
-                        {statusLabel.PUBLISHED}
-                      </span>
-                    )}
+                    <StateBadge status={article.status} />
                   </span>
                 </span>
               </label>
