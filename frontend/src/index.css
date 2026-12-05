@@ -523,18 +523,17 @@ button.primary-button:disabled {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border: 1px solid #d4dae2;
-  border-radius: 6px;
-  background: white;
-  overflow: hidden;
 }
-.review-sidebar-heading { padding: 12px; border-bottom: 1px solid #d4dae2; }
-.review-sidebar-heading h2 { margin: 0 0 8px; font-size: 17px; }
-.review-sidebar-heading .language-heading-tools { justify-content: flex-start; }
-.review-sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; overscroll-behavior: contain; }
+/* 제목 줄 높이를 KOR/EN 머리글과 맞춰 첫 박스가 첫 문단과 같은 높이에서 시작한다 */
+.review-sidebar-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 50px; padding: 0 6px 0 0; }
+.review-sidebar-heading h2 { margin: 0; font-size: 17px; }
+.review-progress { color: #606b77; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.review-sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 12px 0; overscroll-behavior: contain; }
 .review-sidebar .segment-issues { margin: 12px 0 0; }
-.review-metadata-card { padding: 12px; margin-bottom: 10px; border: 1px solid #d8dde3; border-radius: 6px; background: #f8fafc; }
-.review-metadata-card h3 { margin: 0 0 8px; font-size: 15px; }
+.review-metadata-card { padding: 12px; margin-bottom: 10px; border: 1px solid #f0c36d; border-radius: 6px; background: #fff8e6; }
+.review-metadata-card.is-resolved { border-color: #b7d8c2; background: #f1f8f3; }
+.review-metadata-card h3 { margin: 0 0 8px; font-size: 15px; color: #8a5300; }
+.review-metadata-card.is-resolved h3 { color: #246641; }
 .review-metadata-card p { margin: 8px 0; }
 .metadata-editor input, .metadata-editor select { width: 100%; min-width: 0; margin: 8px 0; }
 .metadata-editor .dialog-actions { flex-wrap: wrap; margin-top: 12px; }
@@ -551,9 +550,23 @@ button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5
   .review-columns .translation-grid { flex: 1; min-height: 160px; }
   .review-sidebar { flex: 0 0 38%; }
 }
-.translation-workspace > .article-switcher,
-.translation-workspace > .workspace-article-meta,
+.translation-workspace > .workspace-toolbar,
 .translation-workspace > .workspace-footer {
+  flex-shrink: 0;
+}
+/* 기사 분류 드롭다운과 작업할 기사 박스를 한 줄에 */
+.workspace-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.workspace-toolbar > .article-switcher {
+  flex: 1;
+  min-width: 0;
+}
+select.category-select {
+  width: auto;
   flex-shrink: 0;
 }
 .app-shell-wide .app-header {
@@ -561,8 +574,7 @@ button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5
   margin-bottom: 8px;
   flex-shrink: 0;
 }
-.article-pager,
-.workspace-article-meta {
+.article-pager {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -594,12 +606,6 @@ button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5
   min-width: 55px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-.workspace-article-meta {
-  padding: 8px 0;
-}
-.workspace-article-meta > .hint {
-  margin-left: auto;
 }
 /* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)이고 전체가 함께 스크롤된다 */
 .translation-grid {
@@ -658,39 +664,20 @@ button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5
 .language-heading .hint {
   font-size: 13px;
 }
-.language-heading-tools {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.language-heading-tools button {
-  padding: 6px 8px;
+/* KOR 옆 원문 기사, EN 옆 게시된 기사 링크 */
+.language-heading .heading-link {
+  margin-right: auto;
+  margin-left: 4px;
   font-size: 13px;
+  white-space: nowrap;
 }
 .language-heading h2 {
   flex-shrink: 0;
 }
-.issue-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 8px;
-}
-.issue-actions button,
 .linked-issues button {
   padding: 4px 8px;
   font-size: 13px;
 }
-.issue-locations > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 6px;
-}
-.issue-locations summary,
 .footer-guidance summary {
   cursor: pointer;
 }
@@ -704,13 +691,11 @@ button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5
   padding: 12px 0;
   border-bottom: 1px solid #d8dde3;
 }
-.entity-location-list,
-.review-guidelines {
+.entity-location-list {
   list-style: disc;
   padding-left: 22px;
 }
-.entity-location-list li,
-.review-guidelines li {
+.entity-location-list li {
   margin: 10px 0;
 }
 .editor-entity {
@@ -820,20 +805,6 @@ button.segment-text-button:hover:not(:disabled) {
   color: #8a5300;
   font-weight: 600;
 }
-.language-heading-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-button.issue-jump {
-  padding: 3px 10px;
-  border-color: #e0b25a;
-  color: #8a5300;
-  background: #fff8e6;
-  font-size: 14px;
-}
 .segment-issues {
   display: grid;
   gap: 8px;
@@ -864,11 +835,60 @@ button.issue-jump {
 .segment-issues p {
   margin: 0 0 8px;
 }
-.inline-check {
+.segment-issues li.review-card {
+  cursor: pointer;
+}
+.segment-issues li.review-card:hover {
+  border-color: #d9a441;
+}
+.segment-issues li.review-card.is-resolved:hover {
+  border-color: #8fc2a1;
+}
+button.review-card-title {
+  display: block;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8a5300;
+  font-weight: 600;
+  line-height: inherit;
+  text-align: left;
+}
+.review-card.is-resolved button.review-card-title {
+  color: #246641;
+}
+.review-card-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.review-card-actions button {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.review-card-actions button.confirm-toggle {
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: #8a939e;
+}
+.review-card-actions button.confirm-toggle:disabled {
+  color: #c3c8ce;
+}
+/* 승인 후처럼 누를 수 없어도 확인한 항목은 초록색으로 */
+.review-card-actions button.confirm-toggle[aria-pressed="true"] {
+  color: #246641;
+  font-weight: 600;
+}
+button.review-card-title:hover:not(:disabled),
+.review-card-actions button.confirm-toggle:hover:not(:disabled) {
+  background: none;
+  color: #246641;
 }
 .workspace-footer {
   position: relative;
@@ -1120,8 +1140,11 @@ button.publish-button:disabled {
     padding: 6px 8px;
     font-size: 13px;
   }
-  .workspace-article-meta > .hint {
-    margin-left: 0;
+  .workspace-toolbar {
+    flex-wrap: wrap;
+  }
+  .workspace-toolbar > .article-switcher {
+    flex-basis: 100%;
   }
   .article-switcher > select {
     flex-basis: 100%;

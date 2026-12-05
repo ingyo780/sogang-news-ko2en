@@ -95,9 +95,7 @@ export default function TranslationSettings() {
     setVisible(false);
     setChosen("");
     setError(null);
-    if (
-      config?.providers.find((entry) => entry.id === value)?.credentialId
-    )
+    if (config?.providers.find((entry) => entry.id === value)?.credentialId)
       void run(() => applyPreferred(config, value));
   }
   return (
@@ -164,9 +162,7 @@ export default function TranslationSettings() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  void run(() => disconnectTranslation(provider))
-                }
+                onClick={() => void run(() => disconnectTranslation(provider))}
               >
                 연결 해제
               </button>
