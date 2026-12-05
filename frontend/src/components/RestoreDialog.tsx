@@ -33,9 +33,6 @@ export default function RestoreDialog({
         목록을 비우고 새로 시작합니다. 기사는 수집 이력에 그대로 남습니다.
       </p>
       <div className="dialog-actions">
-        <button type="button" onClick={onDecline}>
-          아니오
-        </button>
         <button
           type="button"
           className="primary-button"
@@ -43,6 +40,9 @@ export default function RestoreDialog({
           autoFocus
         >
           예
+        </button>
+        <button type="button" onClick={onDecline}>
+          아니오
         </button>
       </div>
     </dialog>
