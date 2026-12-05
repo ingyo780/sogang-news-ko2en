@@ -47,6 +47,9 @@ model Article {
   reviewedVersion         Int?
   reviewedAt              DateTime?      @db.Timestamptz(3)
   translationInstructions String?
+  translationProvider     String?        @db.VarChar(20)
+  translationModel        String?        @db.VarChar(100)
+  translatedAt            DateTime?      @db.Timestamptz(3)
   reviewIssues            Json           @default("[]")
   images                  ArticleImage[]
   publication             Publication?
@@ -177,10 +180,15 @@ enum AutomaticPublicationState {
   PUBLISHED
   FAILED
   UNKNOWN
+  WAITING_CREDENTIALS
 }
 
 model AutomaticPublicationBatch {
   id        String @id @db.Uuid
+  sessionId String? @db.VarChar(64)
+  credentialId String? @db.Uuid
+  translationProvider String? @db.VarChar(20)
+  translationModel String? @db.VarChar(100)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   items     AutomaticPublicationItem[]
 }
@@ -219,4 +227,26 @@ model ArticleImage {
 
   @@id([articleId, id])
   @@unique([articleId, position])
+}
+
+model TranslationSession {
+  id                 String                  @id @db.VarChar(64)
+  activeCredentialId String?                 @db.Uuid
+  activeModel        String?                 @db.VarChar(100)
+  expiresAt          DateTime                @db.Timestamptz(3)
+  credentials        TranslationCredential[]
+}
+
+model TranslationCredential {
+  id           String             @id @default(uuid()) @db.Uuid
+  sessionId    String             @db.VarChar(64)
+  session      TranslationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  provider     String             @db.VarChar(20)
+  encryptedKey String
+  models       Json
+  expiresAt    DateTime           @db.Timestamptz(3)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+
+  @@index([sessionId, provider, createdAt])
+  @@index([expiresAt])
 }

@@ -21,7 +21,10 @@ async function bootstrap() {
       response.setHeader('X-Content-Type-Options', 'nosniff');
     },
   });
-  app.enableCors({ origin: config.getOrThrow<string>('FRONTEND_ORIGIN') });
+  app.enableCors({
+    origin: config.getOrThrow<string>('FRONTEND_ORIGIN'),
+    credentials: true,
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

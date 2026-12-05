@@ -28,6 +28,10 @@
     "verify:publication": "npm run build && node scripts/verify-publication.mjs",
     "verify:multi": "npm run build && node scripts/verify-multi.mjs",
     "verify:automatic": "npm run build && node scripts/verify-automatic.mjs",
+    "verify:api-model": "npm run build && node scripts/verify-api-model.mjs",
+    "verify:api-model:live": "npm run build && node scripts/verify-api-model.mjs --live",
+    "verify:articles:live": "npm run build && node scripts/verify-live-articles.mjs --live",
+    "verify:claude": "npm run build && node scripts/verify-claude.mjs",
     "verify:translation:live": "node scripts/verify-translation.mjs"
   },
   "dependencies": {

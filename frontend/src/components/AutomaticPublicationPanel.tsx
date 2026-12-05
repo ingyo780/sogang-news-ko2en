@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   createAutomaticPublication,
   getAutomaticPublication,
+  resumeAutomaticPublication,
+  translationSnapshot,
+} from "../api/articles";
+import type {
+  TranslationConfiguration,
+  TranslationSnapshot,
 } from "../api/articles";
 import type { AutomaticPublicationBatch } from "../types";
 import { asApiError } from "../utils/apiError";
@@ -9,7 +15,10 @@ import type { ApiError } from "../utils/apiError";
 import ErrorNotice from "./ErrorNotice";
 
 const storageKey = "sogang.automatic-publication.v1";
-type Request = { requestId: string; articleIds: string[] };
+type Request = {
+  requestId: string;
+  articleIds: string[];
+} & TranslationSnapshot;
 function loadRequest(): Request | null {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -33,16 +42,19 @@ const labels = {
   PUBLISHED: "게시 완료",
   FAILED: "실패",
   UNKNOWN: "게시 결과 확인 필요",
+  WAITING_CREDENTIALS: "API 재연결 대기",
 };
 
 export default function AutomaticPublicationPanel({
   articleIds,
   disabled,
   onComplete,
+  configuration,
 }: {
   articleIds: string[];
   disabled: boolean;
   onComplete: () => void;
+  configuration: TranslationConfiguration | null;
 }) {
   const [request, setRequest] = useState(loadRequest);
   const [job, setJob] = useState<AutomaticPublicationBatch | null>(null);
@@ -50,7 +62,8 @@ export default function AutomaticPublicationPanel({
   const [tick, setTick] = useState(0);
   const notified = useRef("");
   const submitting = useRef(false);
-  const running = !!request && !job?.completed && !error;
+  const running =
+    !!request && !job?.completed && !job?.waitingForCredentials && !error;
   const pending = !!request && !job?.completed;
 
   useEffect(() => {
@@ -98,7 +111,11 @@ export default function AutomaticPublicationPanel({
   function start() {
     if (!articleIds.length || submitting.current || running) return;
     submitting.current = true;
-    const value = { requestId: crypto.randomUUID(), articleIds };
+    const value = {
+      requestId: crypto.randomUUID(),
+      articleIds,
+      ...translationSnapshot(configuration),
+    };
     try {
       localStorage.setItem(storageKey, JSON.stringify(value));
     } catch {
@@ -119,24 +136,49 @@ export default function AutomaticPublicationPanel({
         className="automatic-publish-button"
         disabled={running || (!pending && disabled)}
         onClick={
-          pending
+          job?.waitingForCredentials
             ? () => {
-                setError(null);
-                setTick((value) => value + 1);
+                if (request) {
+                  setError(null);
+                  void resumeAutomaticPublication(request.requestId)
+                    .then((value) => {
+                      setJob(value);
+                      setTick((current) => current + 1);
+                    })
+                    .catch((cause) => setError(asApiError(cause)));
+                }
               }
-            : start
+            : pending
+              ? () => {
+                  setError(null);
+                  setTick((value) => value + 1);
+                }
+              : start
         }
       >
-        {running
-          ? "번역 및 즉시 게시 진행 중…"
-          : pending
-            ? "자동 게시 진행 상태 다시 조회"
-            : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
+        {job?.waitingForCredentials
+          ? "현재 API 설정으로 남은 작업 재개"
+          : running
+            ? "번역 및 즉시 게시 진행 중…"
+            : pending
+              ? "자동 게시 진행 상태 다시 조회"
+              : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
       </button>
       <p className="hint">
         사람의 검증 없이 번역 후 게시합니다. 이미 번역된 기사는 현재 번역을
         사용합니다.
       </p>
+      {job?.translationModel && (
+        <p className="hint">
+          작업 모델: {job.translationProvider} · {job.translationModel}
+        </p>
+      )}
+      {job?.waitingForCredentials && (
+        <p role="status">
+          API 연결을 확인해 주세요. 화면 상단에서 키와 모델을 적용한 뒤 남은
+          작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않습니다.
+        </p>
+      )}
       {job && (
         <div role="status" aria-live="polite">
           {job.items.length}건 중 게시 완료 {published}건

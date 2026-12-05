@@ -15,6 +15,11 @@ import { TranslationService } from '../translation/translation.service.js';
 import { PublicationService } from './publication.service.js';
 import type { CreateAutomaticPublicationDto } from './dto/create-automatic-publication.dto.js';
 import type { ArticleResponse } from '../articles/article.types.js';
+import {
+  TranslationSettingsService,
+  translationSessionId,
+} from '../translation/translation-settings.service.js';
+import { isCredentialError } from '../translation/translation-provider.js';
 
 const lease = () => new Date(Date.now() + 300000);
 const terminal = ['PUBLISHED', 'FAILED', 'UNKNOWN'];
@@ -65,6 +70,7 @@ export class AutomaticPublicationService
     private readonly articles: ArticlesService,
     private readonly translation: TranslationService,
     private readonly publication: PublicationService,
+    private readonly settings: TranslationSettingsService,
   ) {}
 
   onModuleInit() {
@@ -83,7 +89,7 @@ export class AutomaticPublicationService
     await this.active?.catch(() => undefined);
   }
 
-  async create(input: CreateAutomaticPublicationDto) {
+  async create(input: CreateAutomaticPublicationDto, token?: string) {
     const existing = await this.prisma.automaticPublicationBatch.findUnique({
       where: { id: input.requestId },
       include: { items: { orderBy: { position: 'asc' } } },
@@ -102,7 +108,7 @@ export class AutomaticPublicationService
     this.publication.assertEnabled();
     const articles = await this.prisma.article.findMany({
       where: { id: { in: input.articleIds } },
-      select: { id: true, updatedAt: true, contentVersion: true },
+      include: { images: true },
     });
     if (articles.length !== input.articleIds.length)
       throw new NotFoundException({
@@ -110,10 +116,39 @@ export class AutomaticPublicationService
         message: '선택한 기사 중 찾을 수 없는 기사가 있습니다.',
       });
     const byId = new Map(articles.map((article) => [article.id, article]));
+    const requiresTranslation = articles.some(
+      (article) =>
+        ['COLLECTED', 'TRANSLATION_FAILED', 'REJECTED'].includes(
+          article.status,
+        ) ||
+        (Array.isArray(article.contentBlocks) &&
+          article.contentBlocks.some(
+            (block) =>
+              block &&
+              typeof block === 'object' &&
+              'type' in block &&
+              block.type !== 'image' &&
+              !block.textEn,
+          )) ||
+        article.images?.some(
+          (image) => image.captionKo?.trim() && !image.captionEn?.trim(),
+        ),
+    );
+    const context = requiresTranslation
+      ? await this.settings.resolve(
+          token,
+          input.translationCredentialId,
+          input.translationModel,
+        )
+      : null;
     try {
       await this.prisma.automaticPublicationBatch.create({
         data: {
           id: input.requestId,
+          sessionId: translationSessionId(token),
+          credentialId: context?.credentialId,
+          translationProvider: context?.provider,
+          translationModel: context?.model,
           items: {
             create: input.articleIds.map((articleId, position) => ({
               articleId,
@@ -174,6 +209,11 @@ export class AutomaticPublicationService
       id: batch.id,
       reviewMode: 'SKIPPED' as const,
       createdAt: batch.createdAt.toISOString(),
+      translationProvider: batch.translationProvider,
+      translationModel: batch.translationModel,
+      waitingForCredentials: batch.items.some(
+        (item) => item.state === 'WAITING_CREDENTIALS',
+      ),
       completed: batch.items.every((item) => terminal.includes(item.state)),
       items: batch.items.map((item) => ({
         articleId: item.articleId,
@@ -185,6 +225,56 @@ export class AutomaticPublicationService
           : null,
       })),
     };
+  }
+
+  async resume(id: string, token?: string) {
+    const batch = await this.prisma.automaticPublicationBatch.findUnique({
+      where: { id },
+    });
+    if (
+      !batch ||
+      !batch.sessionId ||
+      batch.sessionId !== translationSessionId(token)
+    )
+      throw new NotFoundException({
+        code: 'AUTOMATIC_PUBLICATION_NOT_FOUND',
+        message: '이 브라우저에서 시작한 자동 게시 작업을 찾을 수 없습니다.',
+      });
+    const context = await this.settings.resolve(token);
+    await this.prisma.$transaction(async (tx) => {
+      // Existing RUNNING/PUBLISHING items keep their original context. Resume
+      // only after credential failure has paused the batch's translation queue.
+      const active = await tx.automaticPublicationItem.count({
+        where: { batchId: id, state: 'RUNNING' },
+      });
+      if (active)
+        throw new ConflictException({
+          code: 'AUTOMATIC_PUBLICATION_ACTIVE',
+          message: '처리 중인 기사가 끝난 뒤 다시 시도해 주세요.',
+        });
+      const waiting = await tx.automaticPublicationItem.count({
+        where: { batchId: id, state: 'WAITING_CREDENTIALS' },
+      });
+      if (!waiting)
+        throw new ConflictException({
+          code: 'AUTOMATIC_PUBLICATION_NOT_WAITING',
+          message:
+            'API 재연결을 기다리는 항목이 없습니다. 최신 작업 상태를 확인해 주세요.',
+        });
+      await tx.automaticPublicationBatch.update({
+        where: { id },
+        data: {
+          credentialId: context.credentialId,
+          translationProvider: context.provider,
+          translationModel: context.model,
+        },
+      });
+      await tx.automaticPublicationItem.updateMany({
+        where: { batchId: id, state: 'WAITING_CREDENTIALS' },
+        data: { state: 'QUEUED', errorCode: null, errorMessage: null },
+      });
+    });
+    return this.get(id);
   }
 
   async tick() {
@@ -309,10 +399,22 @@ export class AutomaticPublicationService
           'UPLOAD_FAILED',
         ].includes(article.status) &&
         needsAutomaticTranslation(article)
-      )
-        article = await this.translation.translateArticle(article.id, {
-          expectedUpdatedAt: article.updatedAt,
+      ) {
+        const batch = await this.prisma.automaticPublicationBatch.findUnique({
+          where: { id: item.batchId },
         });
+        const context = await this.settings.forJob(
+          batch?.credentialId ?? null,
+          batch?.translationModel ?? null,
+        );
+        article = await this.translation.translateArticle(
+          article.id,
+          {
+            expectedUpdatedAt: article.updatedAt,
+          },
+          context,
+        );
+      }
       const owned = await this.prisma.automaticPublicationItem.updateMany({
         where: { id: item.id, owner, state: 'RUNNING' },
         data: { leaseUntil: lease() },
@@ -332,6 +434,29 @@ export class AutomaticPublicationService
       });
     } catch (error) {
       const fields = errorFields(error);
+      if (isCredentialError(error)) {
+        const latest = await this.articles.findOne(item.articleId);
+        await this.prisma.$transaction(async (tx) => {
+          const changed = await tx.automaticPublicationItem.updateMany({
+            where: { id: item.id, owner, state: 'RUNNING' },
+            data: {
+              state: 'WAITING_CREDENTIALS',
+              owner: null,
+              leaseUntil: null,
+              ...(latest.contentVersion === item.contentVersion
+                ? { expectedUpdatedAt: new Date(latest.updatedAt) }
+                : {}),
+              ...fields,
+            },
+          });
+          if (changed.count)
+            await tx.automaticPublicationItem.updateMany({
+              where: { batchId: item.batchId, state: 'QUEUED' },
+              data: { state: 'WAITING_CREDENTIALS', ...fields },
+            });
+        });
+        return;
+      }
       await this.prisma.automaticPublicationItem.updateMany({
         where: { id: item.id, owner, state: 'RUNNING' },
         data: {

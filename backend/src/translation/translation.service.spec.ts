@@ -87,6 +87,25 @@ function setup() {
 }
 
 describe('article translation lifecycle', () => {
+  it('passes the selected credentials through and records successful translation provenance', async () => {
+    const { service, article, prisma, llm } = setup();
+    const context = {
+      provider: 'gemini' as const,
+      model: 'gemini-4-hydrogen',
+      credentialId: 'fixture',
+      apiKey: 'private-fixture-key',
+    };
+    await service.translateArticle(article.id, {}, context);
+    expect(llm.assertConfigured).toHaveBeenCalledWith(context);
+    expect(llm.translate.mock.calls[0][4]).toBe(context);
+    const data = prisma.article.updateMany.mock.calls[1][0].data;
+    expect(data).toMatchObject({
+      translationProvider: 'gemini',
+      translationModel: 'gemini-4-hydrogen',
+      translatedAt: expect.any(Date),
+    });
+    expect(JSON.stringify(data)).not.toContain('private-fixture-key');
+  });
   it('does not let a scientific term override a department glossary on retranslation', async () => {
     const { service, article, llm } = setup();
     article.contentBlocks = [

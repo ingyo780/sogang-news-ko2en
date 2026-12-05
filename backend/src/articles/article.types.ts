@@ -41,6 +41,9 @@ export interface ArticleResponse {
   reviewedVersion: number | null;
   reviewedAt: string | null;
   translationInstructions: string | null;
+  translationProvider?: string | null;
+  translationModel?: string | null;
+  translatedAt?: string | null;
   reviewIssues: ReviewIssue[];
   reviewEntities?: ReviewEntity[];
 }

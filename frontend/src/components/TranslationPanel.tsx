@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { getTranslationConfiguration } from "../api/articles";
-import type { TranslationConfiguration } from "../api/articles";
+import { translationSnapshot } from "../api/articles";
+import { useTranslationConfiguration } from "../hooks/useTranslationConfiguration";
 import type { ArticleSummary } from "../types";
 import { statusLabel } from "../utils/articleStatus";
-import ErrorNotice from "./ErrorNotice";
-import { ApiError, asApiError } from "../utils/apiError";
+import TranslationSettings from "./TranslationSettings";
 import AutomaticPublicationPanel from "./AutomaticPublicationPanel";
 import { saveTranslationSelection } from "../utils/translationSelection";
 
@@ -21,24 +19,8 @@ export default function TranslationPanel({
   onAutomaticComplete,
 }: Props) {
   const navigate = useNavigate();
-  const [config, setConfig] = useState<TranslationConfiguration | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  useEffect(() => {
-    let active = true;
-    getTranslationConfiguration()
-      .then((value) => {
-        if (active) setConfig(value);
-      })
-      .catch((error) => {
-        if (active) setError(asApiError(error));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  const needsTranslation = targets.some((article) =>
-    ["COLLECTED", "NEEDS_CONFIRMATION", "REJECTED"].includes(article.status),
-  );
+  const { config } = useTranslationConfiguration();
+  const needsTranslation = targets.some((article) => !article.titleEn);
   function openWorkspace() {
     if (!targets.length) return;
     let query: URLSearchParams;
@@ -46,6 +28,7 @@ export default function TranslationPanel({
       query = new URLSearchParams({
         selection: saveTranslationSelection(
           targets.map((article) => article.id),
+          translationSnapshot(config),
         ),
         start: "1",
       });
@@ -53,34 +36,21 @@ export default function TranslationPanel({
       query = new URLSearchParams({
         ids: targets.map((article) => article.id).join(","),
         start: "1",
+        ...(config?.credentialId
+          ? { credential: config.credentialId, model: config.model }
+          : {}),
       });
     }
     navigate(`/translate?${query}`);
   }
   return (
-    <section className="panel" aria-labelledby="translation-heading">
+    <section className="panel translation-preparation-panel" aria-label="번역 설정 및 작업 대상">
+      <TranslationSettings />
       <h2 id="translation-heading">번역·검증할 기사</h2>
       <p className="hint">
         선택한 기사를 하나의 작업 화면에서 번역하고 검증합니다. 완료된 번역은
         바로 검증할 수 있습니다.
       </p>
-      <div className="translation-settings">
-        <p>
-          모델: <strong>{config?.model || "확인 중"}</strong>
-        </p>
-        {config && !config.configured && (
-          <ErrorNotice
-            error={
-              new ApiError(
-                "TRANSLATION_NOT_CONFIGURED",
-                "서버에 번역 연결이 설정되지 않았습니다.",
-              )
-            }
-            context="translation"
-          />
-        )}
-        {error && <ErrorNotice error={error} context="translation" />}
-      </div>
       <h3>선택 기사 {targets.length}건</h3>
       <div className="target-list">
         {!targets.length && (
@@ -116,6 +86,7 @@ export default function TranslationPanel({
         선택 기사 번역·검증 시작 ({targets.length}건)
       </button>
       <AutomaticPublicationPanel
+        configuration={config}
         articleIds={targets.map((article) => article.id)}
         disabled={
           !targets.length ||

@@ -63,6 +63,8 @@ try {
     await import('@nestjs/common');
   const { AppModule } = await import('../dist/app.module.js');
   const { LlmClient } = await import('../dist/translation/llm.client.js');
+  const { TranslationSettingsService } =
+    await import('../dist/translation/translation-settings.service.js');
   const { WordPressClient, WordPressError } =
     await import('../dist/publication/wordpress.client.js');
   const { AutomaticPublicationService } =
@@ -125,6 +127,21 @@ try {
     },
   };
   const module = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(TranslationSettingsService)
+    .useValue({
+      resolve: async () => ({
+        credentialId: '11111111-1111-4111-8111-111111111111',
+        provider: 'openai',
+        model: 'fixture-model',
+        apiKey: 'fixture-key',
+      }),
+      forJob: async () => ({
+        credentialId: '11111111-1111-4111-8111-111111111111',
+        provider: 'openai',
+        model: 'fixture-model',
+        apiKey: 'fixture-key',
+      }),
+    })
     .overrideProvider(LlmClient)
     .useValue(llm)
     .overrideProvider(WordPressClient)

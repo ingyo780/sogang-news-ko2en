@@ -134,11 +134,7 @@ register(
   ),
 );
 register(
-  [
-    "TRANSLATION_NOT_CONFIGURED",
-    "PUBLISHING_DISABLED",
-    "WORDPRESS_AUTH_FAILED",
-  ],
+  ["PUBLISHING_DISABLED", "WORDPRESS_AUTH_FAILED"],
   guide(
     "관리자 설정 확인이 필요합니다",
     "관리자에게 번역 연결 또는 게시 계정·권한 설정을 확인해 달라고 요청하세요. 오류 정보를 복사해 전달할 수 있습니다.",
@@ -146,13 +142,93 @@ register(
 );
 register(
   [
-    "TRANSLATION_API_FAILED",
-    "TRANSLATION_INCOMPLETE",
-    "TRANSLATION_INVALID_RESPONSE",
+    "TRANSLATION_NOT_CONFIGURED",
+    "TRANSLATION_CREDENTIAL_EXPIRED",
+    "TRANSLATION_INVALID_KEY",
+    "TRANSLATION_PERMISSION_DENIED",
   ],
   guide(
-    "번역 결과를 완료하지 못했습니다",
-    "저장된 번역과 진행 상태를 먼저 조회하세요. 실패 상태를 확인한 뒤 재번역할 수 있습니다. 반복되면 연결 설정·사용량을 관리자와 확인하세요.",
+    "번역 API 연결을 확인해 주세요",
+    "기사 수집 화면 상단에서 사용할 서비스의 API 키를 연결하고 모델 설정을 적용하세요. 저장된 번역은 계속 검토할 수 있습니다.",
+  ),
+);
+register(
+  ["TRANSLATION_QUOTA_EXCEEDED"],
+  guide(
+    "API 잔액·할당량을 확인해 주세요",
+    "선택한 서비스의 API 계정에서 잔액과 사용 한도를 확인한 뒤 다시 실행하세요. 다른 서비스를 사용하려면 수집 화면에서 직접 연결해 주세요.",
+  ),
+);
+register(
+  ["TRANSLATION_DAILY_QUOTA_EXCEEDED"],
+  guide(
+    "선택한 모델의 일일 사용 한도에 도달했습니다",
+    "같은 요청을 반복해도 일일 한도는 늘어나지 않습니다. AI 서비스에서 한도 초기화 시간을 확인한 뒤 다시 시도하거나, 수집 화면에서 다른 지원 모델을 선택해 주세요.",
+    "refresh",
+    "번역 상태 확인",
+  ),
+);
+register(
+  ["TRANSLATION_RATE_LIMITED"],
+  guide(
+    "모델 요청 한도에 도달했습니다",
+    "잠시 기다린 뒤 저장된 기사 상태를 확인하고 다시 실행하세요.",
+    "refresh",
+    "기사 상태 확인",
+  ),
+);
+register(
+  [
+    "TRANSLATION_MODEL_UNAVAILABLE",
+    "TRANSLATION_NO_SUPPORTED_MODELS",
+    "TRANSLATION_REQUEST_REJECTED",
+  ],
+  guide(
+    "번역 모델을 확인해 주세요",
+    "수집 화면에서 키 확인·모델 불러오기를 실행하고 사용 가능한 지원 모델을 다시 적용하세요.",
+  ),
+);
+register(
+  ["TRANSLATION_TIMEOUT"],
+  guide(
+    "모델 응답 시간이 초과되었습니다",
+    "현재 저장된 번역 결과와 기사 상태를 먼저 확인한 뒤 다시 시도해 주세요.",
+    "refresh",
+    "기사 상태 확인",
+  ),
+);
+register(
+  ["TRANSLATION_INVALID_RESPONSE"],
+  guide(
+    "AI 번역 응답 검증에 실패했습니다",
+    "AI가 반환한 번역문 또는 명칭·검토 정보가 저장 기준과 일치하지 않습니다. 저장된 상태를 확인한 뒤 다시 번역하거나 수집 화면에서 다른 지원 모델을 선택해 주세요.",
+    "refresh",
+    "번역 상태 확인",
+  ),
+);
+register(
+  ["TRANSLATION_INCOMPLETE"],
+  guide(
+    "번역 응답이 완성되지 않았습니다",
+    "일부 항목이 누락되었거나 모델 응답이 중단·거절되었습니다. 저장된 기사 상태를 확인한 뒤 다시 번역해 주세요.",
+    "refresh",
+    "번역 상태 확인",
+  ),
+);
+register(
+  ["TRANSLATION_SERVICE_UNAVAILABLE"],
+  guide(
+    "번역 서비스가 일시적으로 응답하지 못했습니다",
+    "선택한 AI 서비스에서 일시적인 장애가 발생했습니다. 저장된 번역 상태를 확인하고 잠시 후 다시 시도해 주세요. 계속되면 수집 화면에서 다른 모델을 선택할 수 있습니다.",
+    "refresh",
+    "번역 상태 확인",
+  ),
+);
+register(
+  ["TRANSLATION_API_FAILED"],
+  guide(
+    "번역 서비스 요청을 완료하지 못했습니다",
+    "선택한 서비스의 응답 또는 연결 상태를 확인하지 못했습니다. 저장된 기사 상태를 먼저 확인하고 잠시 후 다시 시도해 주세요.",
     "refresh",
     "번역 상태 확인",
   ),

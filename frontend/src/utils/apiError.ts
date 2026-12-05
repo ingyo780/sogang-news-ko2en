@@ -6,17 +6,24 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly checks: ReviewCheck[];
+  readonly validationReason?: string;
   constructor(
     code: string,
     message: string,
     status = 0,
     checks: ReviewCheck[] = [],
+    validationReason?: string,
   ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.checks = checks;
+    this.validationReason =
+      typeof validationReason === "string" &&
+      /^[A-Z_]{1,64}$/.test(validationReason)
+        ? validationReason
+        : undefined;
   }
 }
 
@@ -30,7 +37,15 @@ export function asApiError(error: unknown): ApiError {
     "message" in error &&
     typeof error.message === "string"
   )
-    return new ApiError(error.code, error.message);
+    return new ApiError(
+      error.code,
+      error.message,
+      0,
+      [],
+      "validationReason" in error && typeof error.validationReason === "string"
+        ? error.validationReason
+        : undefined,
+    );
   return new ApiError(
     "UNKNOWN_ERROR",
     error instanceof Error

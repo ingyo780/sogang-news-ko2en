@@ -47,6 +47,9 @@ export type ArticleContentBlock =
 
 // 기사 상세: 추출·번역·검수·게시할 콘텐츠는 블록으로 관리
 export interface Article {
+  translationProvider?: string | null;
+  translationModel?: string | null;
+  translatedAt?: string | null;
   id: string; // UUID 문자열
   sourceUrl: string;
   sourceBoardId: string | null;
@@ -127,6 +130,9 @@ export interface Publication {
 }
 
 export interface AutomaticPublicationBatch {
+  translationProvider?: string | null;
+  translationModel?: string | null;
+  waitingForCredentials?: boolean;
   id: string;
   reviewMode: "SKIPPED";
   createdAt: string;
@@ -135,7 +141,13 @@ export interface AutomaticPublicationBatch {
     articleId: string;
     title: string;
     state:
-      "QUEUED" | "RUNNING" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "UNKNOWN";
+      | "QUEUED"
+      | "RUNNING"
+      | "PUBLISHING"
+      | "PUBLISHED"
+      | "FAILED"
+      | "UNKNOWN"
+      | "WAITING_CREDENTIALS";
     publishedUrl: string | null;
     error: { code: string; message: string | null } | null;
   }[];

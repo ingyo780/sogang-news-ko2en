@@ -18,6 +18,7 @@ import {
   officialOrganization,
 } from './organization-names.js';
 import { consistentTranslationNames } from './consistent-names.js';
+import type { TranslationContext } from './translation-provider.js';
 
 // 이 상태일 때만 번역을 시작할 수 있다 (번역 중, 승인, 게시 단계는 제외)
 const TRANSLATABLE: ArticleStatus[] = [
@@ -63,6 +64,7 @@ export class TranslationService {
   async translateArticle(
     id: string,
     input: TranslateArticleDto = {},
+    context?: TranslationContext,
   ): Promise<ArticleResponse> {
     const article = await this.articles.findOne(id); // 없으면 404
     if (
@@ -76,7 +78,7 @@ export class TranslationService {
           '기사 내용이 변경되었습니다. 최신 결과를 불러와 다시 번역해 주세요.',
       });
     }
-    this.llm.assertConfigured();
+    this.llm.assertConfigured(context);
     const sourceVersion = new Date(
       input.expectedUpdatedAt ?? article.updatedAt,
     );
@@ -147,13 +149,14 @@ export class TranslationService {
     }
     this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
 
-    // 4. OpenAI 번역. 실패하면 TRANSLATION_FAILED로 바꾸고 오류를 그대로 돌려준다.
+    // All providers share validation, name consistency and persistence.
     try {
       const rawResult = await this.llm.translate(
         items,
         glossary,
         input.instructions?.trim() ?? '',
         article.reviewEntities ?? [],
+        context,
       );
       const result = consistentTranslationNames(
         rawResult,
@@ -216,6 +219,13 @@ export class TranslationService {
             reviewedAt: null,
             reviewIssues: storeReviewMetadata(reviewIssues, review.entities),
             translationInstructions: input.instructions?.trim() || null,
+            ...(context
+              ? {
+                  translationProvider: context.provider,
+                  translationModel: context.model,
+                  translatedAt: new Date(),
+                }
+              : {}),
           },
         });
         if (!saved.count)

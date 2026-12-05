@@ -5,6 +5,7 @@ import type { TranslationService } from '../translation/translation.service.js';
 import type { PublicationService } from './publication.service.js';
 import type { ArticleResponse } from '../articles/article.types.js';
 import { AutomaticPublicationService } from './automatic-publication.service.js';
+import type { TranslationSettingsService } from '../translation/translation-settings.service.js';
 
 function setup() {
   const stamp = new Date('2026-12-01T00:00:00Z');
@@ -47,13 +48,11 @@ function setup() {
     summariesByIds: vi.fn().mockResolvedValue([]),
   };
   const translation = {
-    translateArticle: vi
-      .fn()
-      .mockResolvedValue({
-        ...article,
-        status: 'NEEDS_CONFIRMATION',
-        updatedAt: '2026-12-01T00:01:00Z',
-      }),
+    translateArticle: vi.fn().mockResolvedValue({
+      ...article,
+      status: 'NEEDS_CONFIRMATION',
+      updatedAt: '2026-12-01T00:01:00Z',
+    }),
   };
   const publication = {
     assertEnabled: vi.fn(),
@@ -64,6 +63,9 @@ function setup() {
     articles as unknown as ArticlesService,
     translation as unknown as TranslationService,
     publication as unknown as PublicationService,
+    {
+      forJob: vi.fn().mockResolvedValue(undefined),
+    } as unknown as TranslationSettingsService,
   );
   return { service, prisma, articles, translation, publication, article, item };
 }
@@ -81,9 +83,13 @@ describe('automatic translation and publication', () => {
   it('translates and requests skipped-review publication without approving or resolving checks', async () => {
     const { service, prisma, translation, publication } = setup();
     await service.tick();
-    expect(translation.translateArticle).toHaveBeenCalledWith('article', {
-      expectedUpdatedAt: '2026-12-01T00:00:00.000Z',
-    });
+    expect(translation.translateArticle).toHaveBeenCalledWith(
+      'article',
+      {
+        expectedUpdatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      undefined,
+    );
     expect(publication.start).toHaveBeenCalledWith('article', {
       reviewMode: 'SKIPPED',
       expectedUpdatedAt: '2026-12-01T00:01:00Z',
