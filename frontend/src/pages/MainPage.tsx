@@ -323,7 +323,7 @@ function MainPage() {
     );
 
   return (
-    <main>
+    <main id="main-content" tabIndex={-1}>
       <div className="workspace">
         <section className="panel" aria-labelledby="collection-heading">
           <div className="panel-heading">

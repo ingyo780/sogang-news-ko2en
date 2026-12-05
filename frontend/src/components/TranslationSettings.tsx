@@ -13,6 +13,7 @@ import {
   useTranslationConfiguration,
 } from "../hooks/useTranslationConfiguration";
 import { asApiError } from "../utils/apiError";
+import VisibilityToggle from "./VisibilityToggle";
 import type { ApiError } from "../utils/apiError";
 import ErrorNotice from "./ErrorNotice";
 
@@ -184,14 +185,13 @@ export default function TranslationSettings() {
                 : "API 키를 입력해 주세요"
             }
           />
-          <button
-            type="button"
+          <VisibilityToggle
+            visible={visible}
+            label="API 키"
+            controls="translation-api-key"
             disabled={busy}
-            aria-pressed={visible}
-            onClick={() => setVisible((value) => !value)}
-          >
-            {visible ? "숨기기" : "표시"}
-          </button>
+            onToggle={() => setVisible((value) => !value)}
+          />
           <button type="submit" disabled={busy || !apiKey.trim()}>
             {busy ? "확인 중…" : "확인"}
           </button>

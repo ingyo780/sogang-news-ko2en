@@ -891,7 +891,7 @@ function TranslationWorkspace({
     }
   }
   return (
-    <main className="translation-workspace">
+    <main id="main-content" tabIndex={-1} className="translation-workspace">
       {/* 기사 분류 드롭다운과 작업할 기사 박스를 한 줄에 둔다 */}
       <div className="workspace-toolbar">
         <CategoryTabs
@@ -1195,9 +1195,9 @@ function TranslationWorkspace({
                 </div>
               )}
             </section>
-            <aside className="review-sidebar" aria-label="확인해주세요">
+            <aside className="review-sidebar" aria-label="확인 필요 항목">
               <header className="review-sidebar-heading">
-                <h2>확인해주세요</h2>
+                <h2>확인 필요 항목</h2>
                 <span className="review-progress">
                   확인 {progress.resolved}/{progress.total}
                 </span>
@@ -1381,72 +1381,76 @@ function TranslationWorkspace({
             </aside>
           </div>
           <footer className="workspace-footer">
-            <div className="footer-left">
-              <button disabled={busy} onClick={() => setDialog("preview")}>
-                미리보기
-              </button>
-              <button
-                disabled={!draft.entities.length}
-                onClick={() => setDialog("names")}
-              >
-                명칭 {draft.entities.length}개
-              </button>
-              {backup?.articleId === article.id && (
-                <button onClick={() => setBackupOpen(true)}>보관한 초안</button>
-              )}
-              {undo?.articleId === article.id && (
+            <div className="footer-review-actions">
+              <div className="footer-left">
+                <button disabled={busy} onClick={() => setDialog("preview")}>
+                  미리보기
+                </button>
                 <button
-                  disabled={busy || !editable}
+                  disabled={!draft.entities.length}
+                  onClick={() => setDialog("names")}
+                >
+                  명칭 {draft.entities.length}개
+                </button>
+                {backup?.articleId === article.id && (
+                  <button onClick={() => setBackupOpen(true)}>보관한 초안</button>
+                )}
+                {undo?.articleId === article.id && (
+                  <button
+                    disabled={busy || !editable}
+                    onClick={() => {
+                      mutateDraft(() => undo.draft);
+                      setNotice(`${undo.label}를 되돌렸습니다.`);
+                    }}
+                  >
+                    되돌리기
+                  </button>
+                )}
+                <button
+                  disabled={!canTranslate(article) || busy || !config?.configured}
                   onClick={() => {
-                    mutateDraft(() => undo.draft);
-                    setNotice(`${undo.label}를 되돌렸습니다.`);
+                    setInstructions("");
+                    setDialog("retranslate");
                   }}
                 >
-                  되돌리기
+                  {hasEnglish ? "재번역" : "번역 시작"}
                 </button>
-              )}
-              <button
-                disabled={!canTranslate(article) || busy || !config?.configured}
-                onClick={() => {
-                  setInstructions("");
-                  setDialog("retranslate");
-                }}
-              >
-                {hasEnglish ? "재번역" : "번역 시작"}
-              </button>
+              </div>
+              <div className="footer-right">
+                {dirty && (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setUndo(null);
+                      setDrafts((current) => {
+                        const next = { ...current };
+                        delete next[article.id];
+                        return next;
+                      });
+                      setError("");
+                    }}
+                  >
+                    변경 취소
+                  </button>
+                )}
+                <button
+                  disabled={!editable || !dirty || busy}
+                  title={editable && !dirty ? "바뀐 내용이 없습니다." : undefined}
+                  onClick={() => save(false)}
+                >
+                  임시저장
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={!editable || busy}
+                  title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
+                  onClick={completeAllIssues}
+                >
+                  {progress.approved ? "승인 완료" : "전체 확인 완료"}
+                </button>
+              </div>
             </div>
-            <div className="footer-right">
-              {dirty && (
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    setUndo(null);
-                    setDrafts((current) => {
-                      const next = { ...current };
-                      delete next[article.id];
-                      return next;
-                    });
-                    setError("");
-                  }}
-                >
-                  변경 취소
-                </button>
-              )}
-              <button
-                disabled={!editable || !dirty || busy}
-                title={editable && !dirty ? "바뀐 내용이 없습니다." : undefined}
-                onClick={() => save(false)}
-              >
-                임시저장
-              </button>
-              <button
-                className="primary-button"
-                disabled={!editable || busy}
-                title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
-                onClick={completeAllIssues}
-              >
-                {progress.approved ? "승인 완료" : "전체 확인 완료"}
-              </button>
+            <div className="footer-publication-actions">
               <span className="footer-divider" aria-hidden="true" />
               <label htmlFor="publish-scope">게시 범위</label>
               <select
@@ -1591,16 +1595,18 @@ function TranslationWorkspace({
                     ),
                   ].join(" / ") || entity.canonicalEn}
                 </p>
-                <span className="hint">
-                  {entity.occurrences.length}곳 ·{" "}
-                  {entity.confirmed ? "확정 표기 있음" : "표기 확인 필요"}
-                </span>{" "}
-                <button
-                  disabled={!editable || busy}
-                  onClick={() => openEntityEditor(entity)}
-                >
-                  명칭 수정
-                </button>
+                <div className="entity-actions">
+                  <span className="hint">
+                    {entity.occurrences.length}곳 ·{" "}
+                    {entity.confirmed ? "확정 표기 있음" : "표기 확인 필요"}
+                  </span>
+                  <button
+                    disabled={!editable || busy}
+                    onClick={() => openEntityEditor(entity)}
+                  >
+                    명칭 수정
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
