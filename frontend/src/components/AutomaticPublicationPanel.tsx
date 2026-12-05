@@ -189,10 +189,6 @@ export default function AutomaticPublicationPanel({
               ? "자동 게시 진행 상태 다시 조회"
               : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
       </button>
-      <p className="hint">
-        사람의 검증 없이 번역 후 게시합니다. 이미 번역된 기사는 현재 번역을
-        사용합니다.
-      </p>
       {job?.translationModel && (
         <p className="hint">
           작업 모델: {job.translationProvider} · {job.translationModel}

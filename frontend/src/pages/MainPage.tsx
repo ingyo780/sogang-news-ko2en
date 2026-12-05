@@ -16,15 +16,7 @@ import { normalizeArticleUrl } from "../utils/articleUrl";
 import { mapConcurrent } from "../utils/translationSelection";
 
 function MainPage() {
-  const [mode, setMode] = useState<"url" | "period">(() => {
-    try {
-      return localStorage.getItem("sogang.collection-mode.v1") === "period"
-        ? "period"
-        : "url";
-    } catch {
-      return "url";
-    }
-  });
+  const [mode, setMode] = useState<"url" | "period">("period");
   const [url, setUrl] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [workspace, setWorkspace] = useState(loadWorkspace);
@@ -48,13 +40,6 @@ function MainPage() {
     .filter((article) => workspace.selectedIds.includes(article.id))
     .map((article) => article.sourceUrl);
   const visibleArticles = filterCategory(articles, category);
-  useEffect(() => {
-    try {
-      localStorage.setItem("sogang.collection-mode.v1", mode);
-    } catch {
-      /* Server-side history remains available. */
-    }
-  }, [mode]);
   useEffect(() => {
     const saved = persistWorkspace(workspace);
     queueMicrotask(() => setStorageFailed(!saved));
@@ -186,10 +171,6 @@ function MainPage() {
 
   return (
     <main>
-      <h1>기사 수집 및 번역 준비</h1>
-      <p className="page-description">
-        URL 또는 기간으로 기사를 수집하면 작업 목록에 자동으로 추가됩니다.
-      </p>
       <div className="workspace">
         <section className="panel" aria-labelledby="collection-heading">
           <div className="panel-heading">
@@ -199,17 +180,17 @@ function MainPage() {
           <div className="mode-switch" role="group" aria-label="수집 방식">
             <button
               type="button"
-              aria-pressed={mode === "url"}
-              onClick={() => setMode("url")}
-            >
-              URL 입력
-            </button>
-            <button
-              type="button"
               aria-pressed={mode === "period"}
               onClick={() => setMode("period")}
             >
               기간 선택
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "url"}
+              onClick={() => setMode("url")}
+            >
+              URL 입력
             </button>
           </div>
           {mode === "url" ? (

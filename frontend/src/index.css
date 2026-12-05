@@ -190,9 +190,18 @@ button.icon-button {
   border-color: var(--brand);
   color: var(--brand-dark);
 }
+/* 시작일·종료일·수집 버튼을 한 줄로 */
+.date-inputs {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
 .date-inputs > label {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
+}
+.date-inputs > .collect-button {
+  flex-shrink: 0;
+  margin-top: 0;
 }
 .collect-button {
   margin-top: 12px;
@@ -1163,130 +1172,100 @@ button.publish-button:disabled {
 .batch-results { max-height:280px; overflow:auto; padding:10px; background:#f6f8fa; }
 .batch-results label { margin:8px 0; }
 
-/* Shared API connection settings */
+/* 메인 화면 오른쪽: 번역 API 설정과 번역·검증할 기사 (박스 없이 표시) */
 .translation-preparation-panel {
   container-type: inline-size;
+  min-width: 0;
+  padding-top: 20px;
 }
 .api-settings-panel {
-  margin-bottom: 24px;
-  padding-bottom: 24px;
-  border-bottom: 1px solid #d8dde3;
+  display: grid;
+  gap: 16px;
+  margin-bottom: 28px;
 }
-.api-settings-panel h2 {
+.settings-field-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
   margin-bottom: 6px;
 }
-.api-settings-panel .panel-heading {
-  align-items: flex-start;
+.settings-field-label label {
+  font-weight: 600;
 }
-.connection-badge {
-  padding: 7px 12px;
-  border-radius: 20px;
-  background: #f2f3f5;
-  color: #626978;
-  font-size: 0.85rem;
+.settings-field-aux {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
-.connection-badge.connected {
-  background: #e9f5ee;
+.settings-field-aux button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #606b77;
+  text-decoration: underline;
+  font-size: inherit;
+}
+.settings-field-aux button:hover:not(:disabled) {
+  background: none;
+  color: var(--brand-dark);
+}
+.connection-status {
+  color: #626978;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.connection-status.connected {
   color: #236140;
-}
-.provider-options {
-  display: flex;
-  gap: 10px;
-  margin: 18px 0;
-  flex-wrap: wrap;
-}
-.provider-options button {
-  min-width: 120px;
-  padding: 12px 20px;
-}
-.provider-options button[aria-pressed="true"] {
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  color: var(--brand);
-  box-shadow: 0 0 0 1px var(--brand);
-}
-.provider-connected {
-  font-size: 0.72rem;
-  margin-left: 9px;
-  opacity: 0.8;
-}
-.api-settings-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 210px;
-  gap: 14px;
-  align-items: end;
-  max-width: 900px;
-}
-.api-settings-grid > div {
-  min-width: 0;
-}
-.api-settings-grid label {
-  display: block;
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin: 0 0 8px;
-}
-.api-settings-grid input,
-.api-settings-grid select {
-  width: 100%;
-  min-height: 44px;
-  box-sizing: border-box;
-}
-.api-settings-grid > button {
-  min-height: 44px;
 }
 .api-key-input {
   display: flex;
   gap: 8px;
 }
 .api-key-input input {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
 }
 .api-key-input button {
   flex-shrink: 0;
 }
-.model-settings {
-  margin-top: 16px;
-}
-.api-settings-footer {
+button.target-toggle {
   display: flex;
-  gap: 16px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 16px;
+  align-items: baseline;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: left;
 }
-.api-settings-footer p {
-  margin: 0;
-  flex: 1;
-  min-width: 200px;
+button.target-toggle:hover:not(:disabled) {
+  background: none;
+  color: var(--brand-dark);
 }
-.api-settings-footer a,
-.api-settings-footer button {
-  font-size: 0.85rem;
+.target-count {
+  margin-left: 4px;
+  color: var(--brand);
+  font-size: 1.3em;
 }
-@container (max-width: 480px) {
-  .api-settings-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .provider-options button {
-    flex: 1;
-    min-width: 85px;
-    padding: 10px;
-  }
+.toggle-icon {
+  margin-left: auto;
+  color: #606b77;
+  transition: transform 0.15s;
 }
-@media (max-width: 640px) {
-  .api-settings-grid {
-    grid-template-columns: 1fr;
-  }
-  .provider-options button {
-    flex: 1;
-    min-width: 85px;
-    padding: 10px;
-  }
-  .provider-connected {
-    display: block;
-    margin: 5px 0 0;
+.target-toggle[aria-expanded="true"] .toggle-icon {
+  transform: rotate(180deg);
+}
+.target-toggle + .target-list {
+  margin-top: 8px;
+  background: #fff;
+}
+@media (max-width: 760px) {
+  .translation-preparation-panel {
+    padding-top: 0;
   }
 }

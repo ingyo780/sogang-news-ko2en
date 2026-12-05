@@ -170,17 +170,17 @@ export default function PeriodCollectionPanel({
               onChange={(event) => setEndDate(event.target.value)}
             />
           </label>
+          <button
+            type="submit"
+            className="collect-button"
+            disabled={running || !startDate || !endDate || startDate > endDate}
+          >
+            {running ? "기사 수집 중…" : "기사 수집"}
+          </button>
         </div>
         <p className="hint">
           원문 게시일 기준 · 한국시간 · 시작일과 종료일 포함 · 모든 기사 분류
         </p>
-        <button
-          type="submit"
-          className="collect-button"
-          disabled={running || !startDate || !endDate || startDate > endDate}
-        >
-          {running ? "기사 수집 중…" : "기사 수집"}
-        </button>
       </form>
       {job && (
         <div className="collection-progress" role="status" aria-live="polite">
