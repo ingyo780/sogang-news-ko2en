@@ -226,7 +226,7 @@ describe('automatic translation and publication', () => {
 });
 
 describe('automatic publication waiting for API credentials', () => {
-  const token = 'a'.repeat(64);
+  const token = '00000000-0000-4000-8000-000000000001';
   const expired = () =>
     new ServiceUnavailableException({
       code: 'TRANSLATION_CREDENTIAL_EXPIRED',
@@ -284,7 +284,7 @@ describe('automatic publication waiting for API credentials', () => {
     expect(publication.start).toHaveBeenCalled();
   });
 
-  it('lets another browser resume with its own key', async () => {
+  it('resumes an account job with its connected key', async () => {
     const { service, prisma, settings } = setup();
     prisma.automaticPublicationBatch.findUnique.mockResolvedValue({
       ...batchView,
@@ -295,7 +295,9 @@ describe('automatic publication waiting for API credentials', () => {
     expect(prisma.automaticPublicationBatch.update).toHaveBeenCalledWith({
       where: { id: 'batch' },
       data: {
-        sessionId: createHash('sha256').update(token).digest('hex'),
+        sessionId: createHash('sha256')
+          .update(`account:${token}`)
+          .digest('hex'),
         credentialId: 'credential-2',
         translationProvider: 'gemini',
         translationModel: 'gemini-4-hydrogen',

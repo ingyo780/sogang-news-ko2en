@@ -1,3 +1,5 @@
+import type { Actor } from '../auth/auth.http.js';
+import { recordActivity } from '../auth/audit.js';
 import {
   ConflictException,
   Injectable,
@@ -118,6 +120,7 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
     articleId: string,
     options: {
       reviewMode?: 'MANUAL' | 'SKIPPED';
+      actor?: Actor;
       expectedUpdatedAt?: string;
     } = {},
   ) {
@@ -235,6 +238,13 @@ export class PublicationService implements OnModuleInit, OnModuleDestroy {
           message: '기사 상태가 변경되었습니다. 다시 확인해 주세요.',
         });
       }
+      await recordActivity(
+        tx,
+        options.actor,
+        'PUBLICATION_REQUESTED',
+        articleId,
+        { reviewMode, snapshotHash: hash },
+      );
       return tx.publication.upsert({
         where: { articleId },
         create: {

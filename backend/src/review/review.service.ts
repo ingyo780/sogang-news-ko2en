@@ -1,3 +1,5 @@
+import type { Actor } from '../auth/auth.http.js';
+import { recordActivity } from '../auth/audit.js';
 import {
   BadRequestException,
   ConflictException,
@@ -27,15 +29,20 @@ export class ReviewService {
     private readonly files: PublicationFiles,
   ) {}
 
-  async approve(id: string, input: ApproveArticleDto) {
-    return this.save(id, input, true);
+  async approve(id: string, input: ApproveArticleDto, actor?: Actor) {
+    return this.save(id, input, true, actor);
   }
 
   async saveDraft(id: string, input: ApproveArticleDto) {
     return this.save(id, input, false);
   }
 
-  private async save(id: string, input: ApproveArticleDto, approve: boolean) {
+  private async save(
+    id: string,
+    input: ApproveArticleDto,
+    approve: boolean,
+    actor?: Actor,
+  ) {
     const article = await this.articles.findOne(id);
     if (
       new Date(input.expectedUpdatedAt).getTime() !==
@@ -322,6 +329,10 @@ export class ReviewService {
           code: 'ARTICLE_CHANGED',
           message:
             '기사 내용이 변경되었습니다. 최신 결과를 불러와 다시 검증해 주세요.',
+        });
+      if (approve)
+        await recordActivity(tx, actor, 'ARTICLE_APPROVED', id, {
+          contentVersion: version,
         });
       for (const image of images) {
         if (

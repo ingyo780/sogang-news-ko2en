@@ -27,6 +27,12 @@ export class ApiError extends Error {
   }
 }
 
+// 서버에 닿지 못한 실패. 백엔드가 시작·재시작 중이면 잠시 후 다시 확인하면 된다.
+export function isServerUnavailable(error: unknown) {
+  const { code } = asApiError(error);
+  return code === "SERVER_UNAVAILABLE" || code === "NETWORK_ERROR";
+}
+
 export function asApiError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (

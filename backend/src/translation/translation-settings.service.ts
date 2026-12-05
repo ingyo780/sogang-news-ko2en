@@ -26,10 +26,9 @@ import type {
   TranslationProvider,
 } from './translation-provider.js';
 
-const DAY = 86400000;
-export const translationSessionId = (token?: string) =>
-  token && /^[a-f0-9]{64}$/.test(token)
-    ? createHash('sha256').update(token).digest('hex')
+export const translationWorkspaceId = (accountId?: string) =>
+  accountId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(accountId)
+    ? createHash('sha256').update(`account:${accountId}`).digest('hex')
     : null;
 export function credentialsRequired(): never {
   throw new ServiceUnavailableException({
@@ -129,15 +128,24 @@ export class TranslationSettingsService
     }
   }
 
-  async configuration(token?: string) {
-    const id = translationSessionId(token);
+  private async workspaceId(accountId?: string) {
+    const fallback = translationWorkspaceId(accountId);
+    if (!fallback) return null;
+    const workspace = await this.prisma.translationSession.findUnique({
+      where: { accountId },
+    });
+    return workspace?.id ?? fallback;
+  }
+
+  async configuration(accountId?: string) {
+    const id = await this.workspaceId(accountId);
     const session = id
       ? await this.prisma.translationSession.findUnique({
           where: { id },
           include: {
             credentials: {
               where: {
-                expiresAt: { gt: new Date() },
+                OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
                 encryptedKey: { not: '' },
               },
               orderBy: { createdAt: 'desc' },
@@ -146,7 +154,9 @@ export class TranslationSettingsService
         })
       : null;
     const credentials =
-      session && session.expiresAt > new Date() ? session.credentials : [];
+      session && (!session.expiresAt || session.expiresAt > new Date())
+        ? session.credentials
+        : [];
     const active = credentials.find(
       (entry) => entry.id === session?.activeCredentialId,
     );
@@ -155,7 +165,7 @@ export class TranslationSettingsService
       provider: active?.provider ?? null,
       model: active ? (session?.activeModel ?? '') : '',
       credentialId: active?.id ?? null,
-      expiresAt: active?.expiresAt.toISOString() ?? null,
+      expiresAt: active?.expiresAt?.toISOString() ?? null,
       providers: translationProviders.map((provider) => {
         const entry = credentials.find((item) => item.provider === provider);
         return {
@@ -164,27 +174,26 @@ export class TranslationSettingsService
           connected: !!entry,
           credentialId: entry?.id ?? null,
           models: (entry?.models ?? []) as unknown as TranslationModel[],
-          expiresAt: entry?.expiresAt.toISOString() ?? null,
+          expiresAt: entry?.expiresAt?.toISOString() ?? null,
         };
       }),
     };
   }
 
   async connect(
-    token: string | undefined,
+    accountId: string | undefined,
     provider: TranslationProvider,
     apiKey: string,
   ) {
     const models = await this.providers.listModels(provider, apiKey);
-    const existing = translationSessionId(token);
-    const nextToken = existing ? token! : randomBytes(32).toString('hex');
-    const id = translationSessionId(nextToken)!;
+    const id = await this.workspaceId(accountId);
+    if (!id) return credentialsRequired();
     const encryptedKey = await this.encrypt(apiKey, id, provider);
     await this.prisma.$transaction(async (tx) => {
       await tx.translationSession.upsert({
         where: { id },
-        create: { id, expiresAt: new Date(Date.now() + 7 * DAY) },
-        update: { expiresAt: new Date(Date.now() + 7 * DAY) },
+        create: { id, accountId: accountId!, expiresAt: null },
+        update: { expiresAt: null },
       });
       await tx.translationCredential.create({
         data: {
@@ -193,24 +202,24 @@ export class TranslationSettingsService
           encryptedKey,
           models:
             models as unknown as import('../generated/prisma/client.js').Prisma.InputJsonValue,
-          expiresAt: new Date(Date.now() + DAY),
+          expiresAt: null,
         },
       });
     });
-    return { token: nextToken, config: await this.configuration(nextToken) };
+    return this.configuration(accountId);
   }
 
   async resolve(
-    token?: string,
+    accountId?: string,
     credentialId?: string,
     model?: string,
   ): Promise<TranslationContext> {
-    const sessionId = translationSessionId(token);
+    const sessionId = await this.workspaceId(accountId);
     if (!sessionId) return credentialsRequired();
     const session = await this.prisma.translationSession.findUnique({
       where: { id: sessionId },
     });
-    if (!session || session.expiresAt <= new Date())
+    if (!session || (session.expiresAt && session.expiresAt <= new Date()))
       return credentialsRequired();
     if (!!credentialId !== !!model)
       throw new BadRequestException({
@@ -237,8 +246,8 @@ export class TranslationSettingsService
     if (!entry || (sessionId && entry.sessionId !== sessionId))
       return credentialsRequired();
     if (
-      entry.expiresAt <= new Date() ||
-      entry.session.expiresAt <= new Date() ||
+      (entry.expiresAt && entry.expiresAt <= new Date()) ||
+      (entry.session.expiresAt && entry.session.expiresAt <= new Date()) ||
       !entry.encryptedKey
     )
       throw new ServiceUnavailableException({
@@ -261,6 +270,7 @@ export class TranslationSettingsService
       return credentialsRequired();
     return {
       credentialId,
+      accountId: entry.session.accountId ?? undefined,
       provider: entry.provider as TranslationProvider,
       model,
       apiKey: await this.decrypt(
@@ -271,22 +281,29 @@ export class TranslationSettingsService
     };
   }
 
-  async apply(token: string | undefined, credentialId: string, model: string) {
-    await this.resolve(token, credentialId, model);
+  async apply(
+    accountId: string | undefined,
+    credentialId: string,
+    model: string,
+  ) {
+    await this.resolve(accountId, credentialId, model);
     await this.prisma.translationSession.update({
-      where: { id: translationSessionId(token)! },
+      where: { id: (await this.workspaceId(accountId))! },
       data: { activeCredentialId: credentialId, activeModel: model },
     });
-    return this.configuration(token);
+    return this.configuration(accountId);
   }
 
-  async disconnect(token: string | undefined, provider: TranslationProvider) {
-    const sessionId = translationSessionId(token);
+  async disconnect(
+    accountId: string | undefined,
+    provider: TranslationProvider,
+  ) {
+    const sessionId = await this.workspaceId(accountId);
     if (sessionId)
       await this.prisma.translationCredential.updateMany({
         where: { sessionId, provider },
         data: { encryptedKey: '', expiresAt: new Date() },
       });
-    return this.configuration(token);
+    return this.configuration(accountId);
   }
 }

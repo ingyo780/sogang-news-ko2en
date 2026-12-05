@@ -1,8 +1,10 @@
+import { PrismaService } from '../prisma/prisma.service.js';
 import {
   BadGatewayException,
   HttpException,
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import OpenAI from 'openai';
@@ -11,6 +13,8 @@ export const translationProviders = ['openai', 'gemini', 'claude'] as const;
 export type TranslationProvider = (typeof translationProviders)[number];
 export interface TranslationContext {
   credentialId: string;
+  accountId?: string;
+  articleId?: string;
   provider: TranslationProvider;
   model: string;
   apiKey: string;
@@ -199,6 +203,52 @@ function claudeSchema(value: unknown): unknown {
 @Injectable()
 export class TranslationProviders {
   private readonly logger = new Logger(TranslationProviders.name);
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  private async recordUsage(
+    context: TranslationContext | undefined,
+    httpStatus: number,
+    usage: unknown,
+  ) {
+    if (!context?.accountId || !this.prisma) return;
+    const source =
+      usage && typeof usage === 'object'
+        ? (usage as Record<string, unknown>)
+        : {};
+    const tokens: Record<string, number> = Object.fromEntries(
+      Object.entries(source)
+        .filter(
+          ([key, value]) =>
+            [
+              'input_tokens',
+              'output_tokens',
+              'total_tokens',
+              'cache_creation_input_tokens',
+              'cache_read_input_tokens',
+              'promptTokenCount',
+              'candidatesTokenCount',
+              'thoughtsTokenCount',
+              'totalTokenCount',
+              'cachedContentTokenCount',
+            ].includes(key) &&
+            Number.isSafeInteger(value) &&
+            Number(value) >= 0,
+        )
+        .map(([key, value]) => [key, Number(value)]),
+    );
+    // Never persist keys, prompts, generated text or upstream error bodies.
+    await this.prisma.translationUsage.create({
+      data: {
+        accountId: context.accountId,
+        articleId: context.articleId,
+        credentialId: context.credentialId,
+        provider: context.provider,
+        model: context.model,
+        httpStatus,
+        tokens,
+      },
+    });
+  }
 
   private async json(
     provider: TranslationProvider,
@@ -206,6 +256,7 @@ export class TranslationProviders {
     url: string,
     body?: unknown,
     model?: string,
+    context?: TranslationContext,
   ): Promise<any> {
     // One deadline covers all attempts and backoff, rather than granting another
     // three minutes for every retry. Do not replay an ambiguous network timeout.
@@ -261,6 +312,11 @@ export class TranslationProviders {
             elapsedMs: Date.now() - started,
             ...tokens,
           })}`,
+        );
+        await this.recordUsage(
+          context,
+          response.status,
+          result?.usageMetadata ?? result?.usage,
         );
         if (response.ok) return result;
         if (
@@ -393,6 +449,7 @@ export class TranslationProviders {
             },
           },
         });
+        await this.recordUsage(context, 200, response.usage);
         if (response.status === 'completed' && response.output_text)
           return response.output_text;
       } catch (error) {
@@ -405,8 +462,10 @@ export class TranslationProviders {
             message:
               '모델 응답 대기 시간이 초과되었습니다. 저장된 기사 상태를 확인한 뒤 다시 시도해 주세요.',
           });
-        if (error instanceof OpenAI.APIError)
+        if (error instanceof OpenAI.APIError) {
+          await this.recordUsage(context, error.status ?? 0, undefined);
           providerError(error.status ?? 0, provider, String(error.code ?? ''));
+        }
         if (error instanceof HttpException) throw error;
         providerError(0, provider);
       }
@@ -427,6 +486,7 @@ export class TranslationProviders {
           },
         },
         model,
+        context,
       );
       const candidate = response?.candidates?.[0];
       if (candidate?.finishReason !== 'STOP') return incomplete();
@@ -455,6 +515,7 @@ export class TranslationProviders {
         },
       },
       model,
+      context,
     );
     if (response?.stop_reason !== 'end_turn') return incomplete();
     const text = Array.isArray(response.content)

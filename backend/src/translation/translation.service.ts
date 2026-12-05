@@ -66,6 +66,7 @@ export class TranslationService {
     input: TranslateArticleDto = {},
     context?: TranslationContext,
   ): Promise<ArticleResponse> {
+    if (context) context = { ...context, articleId: id };
     const article = await this.articles.findOne(id); // 없으면 404
     if (
       input.expectedUpdatedAt &&

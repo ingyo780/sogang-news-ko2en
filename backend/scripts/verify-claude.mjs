@@ -1,3 +1,4 @@
+import { loginAdministrator } from './admin-session.mjs';
 // Real app HTTP + isolated PostgreSQL + local Anthropic-shaped HTTP server.
 // No real API keys, outbound provider requests, or WordPress publication.
 import assert from 'node:assert/strict';
@@ -306,8 +307,10 @@ try {
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
   function browser() {
+    const session = loginAdministrator(origin);
     let cookie = '';
     return async (route, method = 'GET', body) => {
+      cookie ||= await session;
       const response = await fetch(`${origin}/api/${route}`, {
         method,
         headers: {
@@ -357,11 +360,11 @@ try {
         model: models[0],
       })
     ).status,
-    503,
+    200,
   );
   report.checks.push(
     'native Claude auth/version headers and paginated model catalog',
-    'encrypted credential and browser isolation',
+    'encrypted credential and account settings shared across devices',
   );
   let counter = 1;
   async function article() {
@@ -557,7 +560,10 @@ try {
     apiKey: fixtureKey,
   });
   assert.equal(failedConnection.body.code, 'TRANSLATION_INVALID_KEY');
-  assert.equal((await rejected('translation/config')).body.configured, false);
+  assert.equal(
+    (await rejected('translation/config')).body.credentialId,
+    configured.credentialId,
+  );
   catalogFailure = false;
   await api('translation/credentials/claude', 'DELETE');
   const retained = (await api(`articles/${baseline.id}`)).body;
@@ -572,7 +578,7 @@ try {
   report.checks.push(
     'malformed, incomplete and refused responses never overwrite prior translations',
     'auth/permission/model/rate/budget/overload/timeout/connection errors classified',
-    'failed key connection and disconnect preserve isolation and saved translations',
+    'failed key connection and disconnect preserve account settings and saved translations',
     'no external API requests or WordPress publication',
   );
   report.success = true;

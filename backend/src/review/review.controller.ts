@@ -1,3 +1,5 @@
+import type { Request } from 'express';
+import { currentActor } from '../auth/auth.http.js';
 import {
   Body,
   Controller,
@@ -5,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
 } from '@nestjs/common';
 import { ApproveArticleDto } from './dto/approve-article.dto.js';
 import { ReviewService } from './review.service.js';
@@ -18,8 +21,9 @@ export class ReviewController {
   approve(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() input: ApproveArticleDto,
+    @Req() request: Request,
   ) {
-    return this.review.approve(id, input);
+    return this.review.approve(id, input, currentActor(request));
   }
 
   @Post('draft')

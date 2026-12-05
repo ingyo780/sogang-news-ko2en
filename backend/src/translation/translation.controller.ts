@@ -1,3 +1,4 @@
+import { currentActor } from '../auth/auth.http.js';
 import {
   Body,
   Controller,
@@ -8,12 +9,7 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { ConfigService } from '@nestjs/config';
 import { TranslationSettingsService } from './translation-settings.service.js';
-import {
-  assertSettingsOrigin,
-  sessionToken,
-} from './translation-session.http.js';
 import { TranslationService } from './translation.service.js';
 import { TranslateArticleDto } from './dto/translate-article.dto.js';
 
@@ -22,7 +18,6 @@ export class TranslationController {
   constructor(
     private readonly translation: TranslationService,
     private readonly settings: TranslationSettingsService,
-    private readonly config: ConfigService,
   ) {}
 
   // POST /api/articles/:id/translate
@@ -33,9 +28,8 @@ export class TranslationController {
     @Body() input: TranslateArticleDto,
     @Req() request: Request,
   ) {
-    assertSettingsOrigin(request, this.config);
     const context = await this.settings.resolve(
-      sessionToken(request),
+      currentActor(request).id,
       input.translationCredentialId,
       input.translationModel,
     );

@@ -13,6 +13,7 @@ import { CollectionModule } from './collection/collection.module.js';
 import { PublicationModule } from './publication/publication.module.js';
 import { TranslationModule } from './translation/translation.module.js';
 import { ReviewModule } from './review/review.module.js';
+import { AuthModule } from './auth/auth.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -40,6 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         };
       },
     }),
+    AuthModule,
     ArticlesModule,
     HealthModule,
     CollectionModule,
