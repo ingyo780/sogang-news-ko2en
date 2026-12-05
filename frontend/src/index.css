@@ -148,6 +148,7 @@ button.icon-button {
 .panel-heading h2 { margin: 0; }
 .history-filters { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr) minmax(140px, 1fr); gap: 16px; margin: 18px 0; }
 .history-list { max-height: 52dvh; overflow: auto; border: 1px solid #d8dde3; border-radius: 6px; }
+.history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .history-list > li { display: flex; align-items: flex-start; gap: 16px; padding: 14px; border-bottom: 1px solid #e5e9ef; }
 .history-list > li:last-child { border-bottom: 0; }
 .history-choice { flex: 1; display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
