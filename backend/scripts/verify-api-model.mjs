@@ -366,10 +366,10 @@ try {
   credentialFailure = false;
   const waiting = await a(`automatic-publications/${jobId}`);
   assert.equal(waiting.body.waitingForCredentials, true);
-  assert.equal(
-    (await b(`automatic-publications/${jobId}/resume`, 'POST')).status,
-    404,
-  );
+  // Any browser may resume, but only with a translation setting of its own.
+  const keyless = await b(`automatic-publications/${jobId}/resume`, 'POST');
+  assert.equal(keyless.status, 503);
+  assert.equal(keyless.body.code, 'TRANSLATION_NOT_CONFIGURED');
   assert.equal(
     (await a(`automatic-publications/${jobId}/resume`, 'POST')).status,
     202,
@@ -380,7 +380,7 @@ try {
   assert.equal(calls.at(-2).provider, 'openai');
   assert.equal(calls.at(-1).provider, 'gemini');
   report.checks.push(
-    'automatic job snapshots, credential pause, same-browser resume, failed-translation timestamp recovery',
+    'automatic job snapshots, credential pause, resume only with a valid setting, failed-translation timestamp recovery',
   );
   await client.query(
     'UPDATE "TranslationCredential" SET "expiresAt"=now()-interval \'1 minute\' WHERE id=$1',

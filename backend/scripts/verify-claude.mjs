@@ -110,7 +110,9 @@ try {
       response.end(JSON.stringify(body));
     };
     try {
-      assert.equal(request.headers.authorization, `Bearer ${fixtureKey}`);
+      // Anthropic API keys are sent in x-api-key, never as a Bearer token.
+      assert.equal(request.headers['x-api-key'], fixtureKey);
+      assert.equal(request.headers.authorization, undefined);
       assert.equal(request.headers['anthropic-version'], '2026-10-21');
       const url = new URL(request.url, 'http://fixture.invalid');
       if (url.pathname === '/v1/models') {

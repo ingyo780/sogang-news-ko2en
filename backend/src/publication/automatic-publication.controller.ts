@@ -44,6 +44,16 @@ export class AutomaticPublicationController {
     return this.automatic.resume(id, sessionToken(request));
   }
 
+  @Post(':id/cancel')
+  @HttpCode(200)
+  cancel(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() request: Request,
+  ) {
+    assertSettingsOrigin(request, this.config);
+    return this.automatic.cancel(id);
+  }
+
   @Get(':id')
   get(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.automatic.get(id);

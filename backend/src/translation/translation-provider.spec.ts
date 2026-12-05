@@ -176,10 +176,14 @@ describe('native translation providers', () => {
       'https://api.anthropic.com/v1/messages',
     );
     expect(fetcher.mock.calls[0][1].headers).toMatchObject({
-      Authorization: 'Bearer private-fixture-key',
+      'x-api-key': 'private-fixture-key',
       'anthropic-version': '2026-10-21',
       'Content-Type': 'application/json',
     });
+    // A Console API key sent as a Bearer token is rejected with 401.
+    expect(fetcher.mock.calls[0][1].headers).not.toHaveProperty(
+      'Authorization',
+    );
     const body = JSON.parse(fetcher.mock.calls[0][1].body);
     expect(body.output_config.format.type).toBe('json_schema');
     expect(JSON.stringify(body.output_config.format.schema)).not.toContain(

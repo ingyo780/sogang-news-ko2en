@@ -391,6 +391,14 @@ export function resumeAutomaticPublication(
     { method: "POST" },
   );
 }
+export function cancelAutomaticPublication(
+  id: string,
+): Promise<import("../types").AutomaticPublicationBatch> {
+  return request(
+    `/api/automatic-publications/${encodeURIComponent(id)}/cancel`,
+    { method: "POST" },
+  );
+}
 export function getAutomaticPublication(
   id: string,
 ): Promise<import("../types").AutomaticPublicationBatch> {

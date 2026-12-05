@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  cancelAutomaticPublication,
   createAutomaticPublication,
   getAutomaticPublication,
   resumeAutomaticPublication,
@@ -125,11 +126,35 @@ export default function AutomaticPublicationPanel({
     setJob(null);
     setRequest(value);
   }
+  function cancelRemaining() {
+    if (!request || !job) return;
+    const remaining = job.items.filter((item) =>
+      ["QUEUED", "WAITING_CREDENTIALS"].includes(item.state),
+    ).length;
+    if (
+      !window.confirm(
+        `아직 시작하지 않은 ${remaining}건의 자동 게시를 취소할까요? 처리 중인 기사는 그대로 완료됩니다.`,
+      )
+    )
+      return;
+    setError(null);
+    void cancelAutomaticPublication(request.requestId)
+      .then((value) => {
+        setJob(value);
+        setTick((current) => current + 1);
+      })
+      .catch((cause) => setError(asApiError(cause)));
+  }
+  const isCancelled = (item: AutomaticPublicationBatch["items"][number]) =>
+    item.error?.code === "AUTOMATIC_PUBLICATION_CANCELLED";
   const published =
     job?.items.filter((item) => item.state === "PUBLISHED").length ?? 0;
   const failed =
-    job?.items.filter((item) => ["FAILED", "UNKNOWN"].includes(item.state))
-      .length ?? 0;
+    job?.items.filter(
+      (item) =>
+        ["FAILED", "UNKNOWN"].includes(item.state) && !isCancelled(item),
+    ).length ?? 0;
+  const cancelled = job?.items.filter(isCancelled).length ?? 0;
   return (
     <div className="automatic-publication">
       <button
@@ -174,15 +199,22 @@ export default function AutomaticPublicationPanel({
         </p>
       )}
       {job?.waitingForCredentials && (
-        <p role="status">
-          API 연결을 확인해 주세요. 화면 상단에서 키와 모델을 적용한 뒤 남은
-          작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않습니다.
-        </p>
+        <>
+          <p role="status">
+            API 연결을 확인해 주세요. 화면 상단에서 키와 모델을 적용한 뒤 남은
+            작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않고, 재개한
+            브라우저의 키로 번역합니다.
+          </p>
+          <button type="button" onClick={cancelRemaining}>
+            남은 작업 취소
+          </button>
+        </>
       )}
       {job && (
         <div role="status" aria-live="polite">
           {job.items.length}건 중 게시 완료 {published}건
           {failed ? ` · 실패·확인 필요 ${failed}건` : ""}
+          {cancelled ? ` · 취소 ${cancelled}건` : ""}
           {job.completed ? " · 작업 종료" : ""}
         </div>
       )}
@@ -209,7 +241,7 @@ export default function AutomaticPublicationPanel({
           {job.items.map((item) => (
             <li key={item.articleId}>
               <strong>{item.title}</strong>
-              <span>{labels[item.state]}</span>
+              <span>{isCancelled(item) ? "취소됨" : labels[item.state]}</span>
               {item.error && <p className="error">{item.error.message}</p>}
               {item.publishedUrl && (
                 <a href={item.publishedUrl} target="_blank" rel="noreferrer">

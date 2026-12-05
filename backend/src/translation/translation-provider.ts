@@ -222,7 +222,9 @@ export class TranslationProviders {
               ? { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }
               : provider === 'claude'
                 ? {
-                    Authorization: `Bearer ${apiKey}`,
+                    // Anthropic API keys go in x-api-key. Bearer is only for
+                    // OAuth access tokens and rejects a Console API key.
+                    'x-api-key': apiKey,
                     'anthropic-version': '2026-10-21',
                     'Content-Type': 'application/json',
                   }
@@ -452,6 +454,7 @@ export class TranslationProviders {
           format: { type: 'json_schema', schema: claudeSchema(schema) },
         },
       },
+      model,
     );
     if (response?.stop_reason !== 'end_turn') return incomplete();
     const text = Array.isArray(response.content)

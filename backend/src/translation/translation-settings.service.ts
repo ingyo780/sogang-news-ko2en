@@ -67,35 +67,41 @@ export class TranslationSettingsService
   }
 
   private key() {
-    this.keyPromise ??= (async () => {
-      const configured = this.config.get<string>('TRANSLATION_ENCRYPTION_KEY');
-      if (configured) {
-        const key = Buffer.from(configured, 'base64');
-        if (key.length !== 32)
-          throw new Error(
-            'TRANSLATION_ENCRYPTION_KEY must be a base64-encoded 32-byte key.',
-          );
-        return key;
-      }
-      const root = join(storagePaths(this.config).root, '.secrets');
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      const path = join(root, 'translation.key');
-      try {
-        await writeFile(path, randomBytes(32), { flag: 'wx', mode: 0o600 });
-      } catch (error) {
-        if (!(
-          error instanceof Error &&
-          'code' in error &&
-          error.code === 'EEXIST'
-        ))
-          throw error;
-      }
-      const key = await readFile(path);
-      if (key.length !== 32)
-        throw new Error('Invalid translation encryption key.');
-      return key;
-    })();
+    // Cache only a key that loaded. A failure (an unreadable storage volume,
+    // say) is retried on the next request instead of failing until restart.
+    this.keyPromise ??= this.loadKey().catch((error: unknown) => {
+      this.keyPromise = undefined;
+      throw error;
+    });
     return this.keyPromise;
+  }
+  private async loadKey(): Promise<Buffer> {
+    const configured = this.config.get<string>('TRANSLATION_ENCRYPTION_KEY');
+    if (configured) {
+      const key = Buffer.from(configured, 'base64');
+      if (key.length !== 32)
+        throw new Error(
+          'TRANSLATION_ENCRYPTION_KEY must be a base64-encoded 32-byte key.',
+        );
+      return key;
+    }
+    const root = join(storagePaths(this.config).root, '.secrets');
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const path = join(root, 'translation.key');
+    try {
+      await writeFile(path, randomBytes(32), { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'EEXIST'
+      ))
+        throw error;
+    }
+    const key = await readFile(path);
+    if (key.length !== 32)
+      throw new Error('Invalid translation encryption key.');
+    return key;
   }
   private async encrypt(value: string, sessionId: string, provider: string) {
     const iv = randomBytes(12);
