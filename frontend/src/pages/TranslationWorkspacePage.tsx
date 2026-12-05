@@ -145,7 +145,7 @@ function TranslationWorkspace({
   const [activeKey, setActiveKey] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [dialog, setDialog] = useState<
-    "preview" | "retranslate" | "names" | "guidelines" | null
+    "preview" | "retranslate" | "names" | null
   >(null);
   const [entityEditor, setEntityEditor] = useState<{
     id: string;
@@ -832,55 +832,62 @@ function TranslationWorkspace({
   }
   return (
     <main className="translation-workspace">
-      <CategoryTabs
-        articles={articles}
-        value={categoryFilter}
-        disabled={busy}
-        onChange={(value) => {
-          setCategoryFilter(value);
-          const visible = filterCategory(articles, value);
-          if (!visible.some((item) => item.id === activeId))
-            switchArticle(visible[0]?.id ?? "");
-        }}
-      />
-      <section className="article-switcher" aria-label="기사 선택">
-        <label htmlFor="workspace-article">작업할 기사</label>
-        <select
-          id="workspace-article"
-          disabled={busy || !visibleArticles.length}
-          value={activeId}
-          onChange={(event) => switchArticle(event.target.value)}
-        >
-          {!visibleArticles.length && <option value="">기사 없음</option>}
-          {visibleArticles.map((item, idx) => (
-            <option key={item.id} value={item.id}>
-              {idx + 1}. {articleTitle(item)} · {statusLabel[item.status]}
-              {drafts[item.id] && isDraftDirty(item, drafts[item.id])
-                ? " · 수정 중"
-                : ""}
-            </option>
-          ))}
-        </select>
-        <div className="article-pager">
-          <button
-            aria-label="이전 기사"
-            disabled={busy || index <= 0}
-            onClick={() => switchArticle(visibleArticles[index - 1].id)}
+      {/* 기사 분류 드롭다운과 작업할 기사 박스를 한 줄에 둔다 */}
+      <div className="workspace-toolbar">
+        <CategoryTabs
+          asSelect
+          articles={articles}
+          value={categoryFilter}
+          disabled={busy}
+          onChange={(value) => {
+            setCategoryFilter(value);
+            const visible = filterCategory(articles, value);
+            if (!visible.some((item) => item.id === activeId))
+              switchArticle(visible[0]?.id ?? "");
+          }}
+        />
+        <section className="article-switcher" aria-label="기사 선택">
+          <label htmlFor="workspace-article">작업할 기사</label>
+          <select
+            id="workspace-article"
+            disabled={busy || !visibleArticles.length}
+            value={activeId}
+            onChange={(event) => switchArticle(event.target.value)}
           >
-            이전
-          </button>
-          <span>
-            {visibleArticles.length ? index + 1 : 0} / {visibleArticles.length}
-          </span>
-          <button
-            aria-label="다음 기사"
-            disabled={busy || index < 0 || index >= visibleArticles.length - 1}
-            onClick={() => switchArticle(visibleArticles[index + 1].id)}
-          >
-            다음
-          </button>
-        </div>
-      </section>
+            {!visibleArticles.length && <option value="">기사 없음</option>}
+            {visibleArticles.map((item, idx) => (
+              <option key={item.id} value={item.id}>
+                {idx + 1}. {articleTitle(item)} · {statusLabel[item.status]}
+                {drafts[item.id] && isDraftDirty(item, drafts[item.id])
+                  ? " · 수정 중"
+                  : ""}
+              </option>
+            ))}
+          </select>
+          <div className="article-pager">
+            <button
+              aria-label="이전 기사"
+              disabled={busy || index <= 0}
+              onClick={() => switchArticle(visibleArticles[index - 1].id)}
+            >
+              이전
+            </button>
+            <span>
+              {visibleArticles.length ? index + 1 : 0} /{" "}
+              {visibleArticles.length}
+            </span>
+            <button
+              aria-label="다음 기사"
+              disabled={
+                busy || index < 0 || index >= visibleArticles.length - 1
+              }
+              onClick={() => switchArticle(visibleArticles[index + 1].id)}
+            >
+              다음
+            </button>
+          </div>
+        </section>
+      </div>
       {error && (
         <ErrorNotice
           error={error}
@@ -940,29 +947,6 @@ function TranslationWorkspace({
       )}
       {article && draft && working && (
         <>
-          <div className="workspace-article-meta">
-            <span className="status-badge">{statusLabel[article.status]}</span>
-            <a href={article.sourceUrl} target="_blank" rel="noreferrer">
-              원문 기사
-            </a>
-            {backup?.articleId === article.id && (
-              <button
-                className="metadata-button"
-                onClick={() => setBackupOpen(true)}
-              >
-                보관한 초안
-              </button>
-            )}
-            {article.publishedUrl && (
-              <a href={article.publishedUrl} target="_blank" rel="noreferrer">
-                게시된 기사 보기
-              </a>
-            )}
-            <span className="hint">
-              {dirty ? "저장되지 않은 변경 있음" : "저장된 내용"} · 새 번역 모델{" "}
-              {config?.model || "확인 중"}
-            </span>
-          </div>
           {config && !config.configured && (
             <p className="hint">
               수집 화면에서 API 키와 모델을 연결해 주세요. 저장된 번역의
@@ -991,11 +975,29 @@ function TranslationWorkspace({
                     <h2>
                       KOR <span>국문 원문</span>
                     </h2>
+                    <a
+                      className="heading-link"
+                      href={article.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      원문 기사 ↗
+                    </a>
                   </header>
                   <header className="language-heading">
                     <h2>
                       EN <span>영문 번역</span>
                     </h2>
+                    {article.publishedUrl && (
+                      <a
+                        className="heading-link"
+                        href={article.publishedUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        게시된 기사 보기 ↗
+                      </a>
+                    )}
                   </header>
                 </div>
                 <div
@@ -1132,53 +1134,19 @@ function TranslationWorkspace({
                 </div>
               )}
             </section>
-            <aside className="review-sidebar" aria-label="확인 필요 항목">
+            <aside className="review-sidebar" aria-label="확인해주세요">
               <header className="review-sidebar-heading">
-                <h2>확인 필요 항목</h2>
-                <div className="language-heading-tools">
-                  <span className="hint">
-                    확인 {progress.resolved}/{progress.total}
-                  </span>
-                  {nextPendingKey && (
-                    <button
-                      className="issue-jump"
-                      onClick={() => jump(nextPendingKey)}
-                    >
-                      다음 확인 필요
-                    </button>
-                  )}
-                  <button
-                    disabled={!editable || busy}
-                    title="확인 항목 체크·최종 검사·저장·승인을 함께 처리합니다."
-                    onClick={completeAllIssues}
-                  >
-                    {progress.approved ? "전체 확인 완료됨" : "전체 확인 완료"}
-                  </button>
-                  <button
-                    disabled={!draft.entities.length}
-                    onClick={() => setDialog("names")}
-                  >
-                    명칭 {draft.entities.length}개
-                  </button>
-                  <button
-                    aria-label="확인 필요 지침"
-                    onClick={() => setDialog("guidelines")}
-                  >
-                    지침
-                  </button>
-                </div>
+                <h2>확인해주세요</h2>
+                <span className="review-progress">
+                  확인 {progress.resolved}/{progress.total}
+                </span>
               </header>
               <div className="review-sidebar-scroll">
                 <section
-                  className="review-metadata-card"
+                  className={`review-metadata-card${checks.find((check) => check.id === "category")?.resolved ? " is-resolved" : ""}`}
                   aria-label="기사 분류 확인"
                 >
-                  <h3>
-                    {checks.find((check) => check.id === "category")?.resolved
-                      ? "✓"
-                      : "⚠"}{" "}
-                    기사 분류
-                  </h3>
+                  <h3>기사 분류</h3>
                   <p>{categoryLabels[article.category ?? "UNKNOWN"]}</p>
                   {!categoryOpen && (
                     <button
@@ -1257,16 +1225,10 @@ function TranslationWorkspace({
                   )}
                 </section>
                 <section
-                  className="review-metadata-card"
+                  className={`review-metadata-card${checks.find((check) => check.id === "source-date")?.resolved ? " is-resolved" : ""}`}
                   aria-label="원문 게시일 확인"
                 >
-                  <h3>
-                    {checks.find((check) => check.id === "source-date")
-                      ?.resolved
-                      ? "✓"
-                      : "⚠"}{" "}
-                    원문 게시일
-                  </h3>
+                  <h3>원문 게시일</h3>
                   <p>
                     {article.publishedAt &&
                     Number.isFinite(Date.parse(article.publishedAt))
@@ -1336,21 +1298,12 @@ function TranslationWorkspace({
                         key={id}
                         check={check}
                         disabled={!editable || busy}
+                        labelFor={labelFor}
                         onAction={fixCheck}
+                        onJump={jump}
                       />
                     ) : null,
                   )}
-                  <li className={progress.approved ? "is-resolved" : ""}>
-                    <strong>
-                      {progress.approved ? "✓ 확인 완료" : "○ 완료 대기"} · 최종
-                      저장·승인
-                    </strong>
-                    <p>
-                      {progress.approved
-                        ? "전체 확인과 저장·승인이 완료되어 게시할 수 있습니다."
-                        : "전체 확인 완료를 누르면 확인 항목을 모두 체크하고 현재 번역을 저장·승인합니다. 수정 필요 항목은 먼저 해결해 주세요."}
-                    </p>
-                  </li>
                 </ul>
                 {!issues.length && (
                   <p className="empty-state">
@@ -1365,6 +1318,15 @@ function TranslationWorkspace({
               <button disabled={busy} onClick={() => setDialog("preview")}>
                 미리보기
               </button>
+              <button
+                disabled={!draft.entities.length}
+                onClick={() => setDialog("names")}
+              >
+                명칭 {draft.entities.length}개
+              </button>
+              {backup?.articleId === article.id && (
+                <button onClick={() => setBackupOpen(true)}>보관한 초안</button>
+              )}
               {undo?.articleId === article.id && (
                 <button
                   disabled={busy || !editable}
@@ -1479,7 +1441,8 @@ function TranslationWorkspace({
           )}
           <p className="hint">
             수정 내용은 임시저장 또는 전체 확인 완료 시 서버에 저장됩니다. 확인
-            필요 항목은 우측 확인 필요 영역에서 확인 완료를 체크해 주세요.
+            필요 항목은 우측 ‘확인해주세요’ 영역에서 ‘확인했습니다’를 눌러
+            주세요.
           </p>
           {draft?.entities
             .filter((entity) =>
@@ -1630,43 +1593,6 @@ function TranslationWorkspace({
                 </button>
               </li>
             ))}
-          </ul>
-        </WorkspaceDialog>
-      )}
-      {dialog === "guidelines" && (
-        <WorkspaceDialog title="확인 필요 지침" onClose={() => setDialog(null)}>
-          <ul className="review-guidelines">
-            <li>
-              같은 기관·인물·명칭은 기사 전체에서 한 번만 표시하고 등장 위치를
-              연결합니다. 동명이인은 구분합니다.
-            </li>
-            <li>
-              공식 영문명을 용어집이나 원문에서 확인할 수 없을 때 명칭 표기를
-              검토합니다.
-            </li>
-            <li>
-              같은 대상의 영문 표기가 다르면 하나의 항목에서 통일합니다. 의도된
-              약칭은 보존합니다.
-            </li>
-            <li>
-              숫자·날짜·단위의 대응, 핵심 정보의 누락·추가, 주체·부정·수상
-              등급의 변화와 원문 모호성을 구체적인 근거와 함께 검토합니다.
-            </li>
-            <li>
-              일반 단어, 단순 문체 선호, 근거가 있는 표기는 확인 필요에서
-              제외합니다.
-            </li>
-            <li>
-              관련 문구를 수정하면 해당 확인 상태가 해제됩니다. 재번역에서는
-              확정한 명칭을 재사용하고 표기 충돌이 생기면 같은 항목을 다시
-              검토합니다.
-            </li>
-            <li>
-              전체 확인 완료는 현재 기사의 확인 항목 체크·최종 검사·저장·승인을
-              함께 처리합니다. 빈 번역·명칭 불일치·분류·게시일·이미지 오류는
-              목록에서 먼저 해결해야 합니다. 완료 후 현재 기사 게시 버튼이
-              활성화되며, 공개는 게시 버튼으로 진행합니다.
-            </li>
           </ul>
         </WorkspaceDialog>
       )}

@@ -1,4 +1,5 @@
 import type { ReviewEntity, ReviewIssue } from "../types";
+import { fromControl } from "../utils/clickTarget";
 
 const categories = {
   name: "명칭·표기",
@@ -28,24 +29,30 @@ export default function ReviewIssueCard({
   onEdit: (entity: ReviewEntity) => void;
   blockers?: { id: string; message: string; key: string; action: string }[];
 }) {
-  const keys = [
-    ...new Set([
-      ...(issue.keys ?? [issue.key]),
-      ...(entity?.occurrences.map((occurrence) => occurrence.key) ?? []),
-    ]),
-  ];
   const spellings = entity
     ? [
         ...new Set(entity.occurrences.map((occurrence) => occurrence.text)),
       ].join(" / ")
     : issue.translation;
+  const target = `${labelFor(issue.key)} 위치로 이동`;
   return (
-    <li className={done ? "is-resolved" : ""}>
-      <strong>
-        {done ? "✓ 확인 완료" : blockers.length ? "⚠ 수정 필요" : "⚠ 확인 필요"}{" "}
-        · {categories[issue.category ?? "ambiguity"]}
+    <li
+      className={`review-card${done ? " is-resolved" : ""}`}
+      title={target}
+      onClick={(event) => {
+        if (!fromControl(event)) onJump(issue.key);
+      }}
+    >
+      {/* 박스 어디를 눌러도 이동하고, 키보드로는 제목에서 이동한다 */}
+      <button
+        type="button"
+        className="review-card-title"
+        aria-label={`${categories[issue.category ?? "ambiguity"]}${issue.source ? ` ${issue.source}` : ""}, ${target}`}
+        onClick={() => onJump(issue.key)}
+      >
+        {categories[issue.category ?? "ambiguity"]}
         {issue.source ? ` · ${issue.source}` : ""}
-      </strong>
+      </button>
       {spellings && (
         <p>
           {entity ? "현재 표기" : "검토 당시 번역"}: {spellings}
@@ -60,19 +67,7 @@ export default function ReviewIssueCard({
           {check.message}
         </p>
       ))}
-      <div className="issue-actions">
-        <button onClick={() => onJump(issue.key)}>
-          {labelFor(issue.key)} 보기
-        </button>
-        <label className="inline-check">
-          <input
-            type="checkbox"
-            checked={done}
-            disabled={disabled || !!blockers.length}
-            onChange={(event) => onToggle(event.target.checked)}
-          />{" "}
-          확인 완료
-        </label>
+      <div className="review-card-actions">
         {blockers.some((check) => check.action === "edit") && (
           <button
             disabled={disabled}
@@ -88,20 +83,15 @@ export default function ReviewIssueCard({
             명칭 수정
           </button>
         )}
-        {(keys.length > 1 || !!entity?.occurrences.length) && (
-          <details className="issue-locations">
-            <summary>
-              등장 위치 {entity?.occurrences.length || keys.length}곳
-            </summary>
-            <div>
-              {keys.map((key) => (
-                <button key={key} onClick={() => onJump(key)}>
-                  {labelFor(key)}
-                </button>
-              ))}
-            </div>
-          </details>
-        )}
+        <button
+          type="button"
+          className="confirm-toggle"
+          aria-pressed={done}
+          disabled={disabled || !!blockers.length}
+          onClick={() => onToggle(!done)}
+        >
+          ✓ 확인했습니다
+        </button>
       </div>
     </li>
   );
