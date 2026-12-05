@@ -1,10 +1,15 @@
 import {
   BadGatewayException,
+  HttpException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import OpenAI from 'openai';
+import {
+  TranslationProviders,
+  providerLabels,
+} from './translation-provider.js';
+import type { TranslationContext } from './translation-provider.js';
 import type { ReviewEntity } from '../articles/article.types.js';
 import { nameSpans } from '../review/entity-operations.js';
 
@@ -49,6 +54,8 @@ export interface GlossaryEntry {
 const INSTRUCTIONS = [
   'You translate Sogang University news articles from Korean into natural English for international readers.',
   'Translate every item and return it with the same id.',
+  'If articleContext or completedItems are provided, they are reference material only: return only the requested items. Reuse the entity keys and established full-name spellings from completedItems for the same real entities. Use the full article context to resolve references in captions and paragraphs.',
+  'If responseCorrection is provided, correct the previous response using its validation code and the original items. Preserve accurate translations, quote source names exactly, and verify every entity translation and zero-based occurrence against textEn. Return the complete corrected result for the requested items, not a patch.',
   'Write plain text only. Do not use HTML or Markdown.',
   'Keep line breaks where the Korean text has them.',
   'Keep names, numbers, dates and titles accurate. Do not add or leave out information.',
@@ -145,29 +152,17 @@ const isIssueArray = (value: unknown): value is (string | TranslationIssue)[] =>
     );
   });
 
-// OpenAI를 부르는 곳은 이 파일 하나뿐이다.
+// Every provider's response passes the same article and entity validation.
 @Injectable()
 export class LlmClient {
-  private readonly client: OpenAI | null;
-  private readonly model: string;
+  private readonly logger = new Logger(LlmClient.name);
+  constructor(private readonly providers: TranslationProviders) {}
 
-  constructor(config: ConfigService) {
-    const apiKey = config.getOrThrow<string>('OPENAI_API_KEY');
-    this.client = apiKey
-      ? new OpenAI({ apiKey, timeout: 180000, maxRetries: 0 })
-      : null;
-    this.model = config.getOrThrow<string>('OPENAI_MODEL');
-  }
-
-  configuration() {
-    return { configured: this.client !== null, model: this.model };
-  }
-
-  assertConfigured() {
-    if (!this.client) {
+  assertConfigured(context?: TranslationContext) {
+    if (!context?.apiKey) {
       throw new ServiceUnavailableException({
         code: 'TRANSLATION_NOT_CONFIGURED',
-        message: 'OPENAI_API_KEY가 설정되지 않아 번역할 수 없습니다.',
+        message: '기사 수집 화면에서 API 키와 번역 모델을 연결해 주세요.',
       });
     }
   }
@@ -177,103 +172,212 @@ export class LlmClient {
     glossary: GlossaryEntry[] = [],
     instructions = '',
     previousEntities: ReviewEntity[] = [],
+    context?: TranslationContext,
   ): Promise<TranslatedItem[]> {
-    this.assertConfigured();
+    this.assertConfigured(context);
     if (items.length === 0) return [];
 
-    const outputText = await this.request(
-      this.client!,
-      items,
-      glossary,
-      instructions,
-      previousEntities,
-    );
-    return this.parse(items, outputText);
+    // Dense entity metadata can make even a short article a large generation.
+    // Gemini receives bounded groups, while every group retains the full source
+    // context and previously validated names. Persistence remains all-or-nothing.
+    const batches: TranslationItem[][] = [];
+    for (const item of items) {
+      const last = batches.at(-1);
+      if (
+        !last ||
+        (context!.provider === 'gemini' &&
+          (last.length >= 6 ||
+            last.reduce((sum, value) => sum + value.textKo.length, 0) +
+              item.textKo.length >
+              1800))
+      )
+        batches.push([item]);
+      else last.push(item);
+    }
+    const completed: TranslatedItem[] = [];
+    let correctionsRemaining = 1;
+    for (const batch of batches) {
+      const reference =
+        batches.length > 1
+          ? { articleContext: items, completedItems: completed }
+          : undefined;
+      let outputText = await this.request(
+        context!,
+        batch,
+        glossary,
+        instructions,
+        previousEntities,
+        reference,
+      );
+      let translated: TranslatedItem[];
+      try {
+        translated = this.parse(batch, outputText, context!);
+      } catch (error) {
+        const details =
+          error instanceof HttpException ? error.getResponse() : null;
+        if (
+          correctionsRemaining === 0 ||
+          !details ||
+          typeof details !== 'object' ||
+          !('code' in details) ||
+          !['TRANSLATION_INVALID_RESPONSE', 'TRANSLATION_INCOMPLETE'].includes(
+            String(details.code),
+          ) ||
+          (context!.provider !== 'gemini' &&
+            (!('validationReason' in details) ||
+              !String(details.validationReason).startsWith('ENTITY_')))
+        )
+          throw error;
+        correctionsRemaining--;
+        const reason =
+          'validationReason' in details
+            ? String(details.validationReason)
+            : 'MISSING_TRANSLATION';
+        this.logger.warn(
+          `Requesting response correction: provider=${context!.provider} model=${context!.model} reason=${reason}`,
+        );
+        outputText = await this.request(
+          context!,
+          batch,
+          glossary,
+          instructions,
+          previousEntities,
+          {
+            ...reference,
+            responseCorrection: { reason, previousResponse: outputText },
+          },
+        );
+        // A second invalid answer is an explicit failure, never silently stripped
+        // of review entities or stored as a successful partial translation.
+        translated = this.parse(batch, outputText, context!);
+      }
+      completed.push(...translated);
+    }
+    return completed;
   }
 
   private async request(
-    client: OpenAI,
+    context: TranslationContext,
     items: TranslationItem[],
     glossary: GlossaryEntry[],
     instructions: string,
     previousEntities: ReviewEntity[],
+    reference?: {
+      articleContext?: TranslationItem[];
+      completedItems?: TranslatedItem[];
+      responseCorrection?: { reason: string; previousResponse: string };
+    },
   ): Promise<string> {
-    try {
-      const response = await client.responses.create({
-        model: this.model,
-        instructions: instructions
-          ? `${INSTRUCTIONS}\nApply the following editor guidance while preserving the source facts, item IDs and required output format:\n${instructions}`
-          : INSTRUCTIONS,
-        input: JSON.stringify({
-          glossary,
-          items,
-          previousEntities: previousEntities.map((entity) => ({
-            entityKey: entity.identity,
-            kind: entity.kind,
-            source: entity.source,
-            canonicalEn: entity.canonicalEn,
-            occurrences: entity.occurrences.map((occurrence) => ({
-              key: occurrence.key,
-              text: occurrence.text,
-              role: occurrence.role,
-            })),
+    return this.providers.request(
+      context,
+      instructions
+        ? `${INSTRUCTIONS}\nApply the following editor guidance while preserving the source facts, item IDs and required output format:\n${instructions}`
+        : INSTRUCTIONS,
+      JSON.stringify({
+        glossary,
+        items,
+        previousEntities: previousEntities.map((entity) => ({
+          entityKey: entity.identity,
+          kind: entity.kind,
+          source: entity.source,
+          canonicalEn: entity.canonicalEn,
+          occurrences: entity.occurrences.map((occurrence) => ({
+            key: occurrence.key,
+            text: occurrence.text,
+            role: occurrence.role,
           })),
-        }),
-        text: {
-          format: {
-            type: 'json_schema',
-            name: 'article_translation',
-            schema: RESULT_SCHEMA,
-            strict: true,
-          },
-        },
-      });
-      if (response.status === 'completed') return response.output_text;
-    } catch (error) {
-      if (!(error instanceof OpenAI.APIError)) throw error;
-      throw new BadGatewayException({
-        code: 'TRANSLATION_API_FAILED',
-        message: `OpenAI 요청이 실패했습니다. (${error.status ?? '연결 오류'})`,
-      });
-    }
-    throw new BadGatewayException({
-      code: 'TRANSLATION_INCOMPLETE',
-      message: 'OpenAI 응답이 끝까지 오지 않았습니다.',
-    });
+        })),
+        ...(reference?.articleContext
+          ? { articleContext: reference.articleContext }
+          : {}),
+        ...(reference?.completedItems
+          ? {
+              completedItems: reference.completedItems.map((item) => ({
+                id: item.id,
+                textEn: item.textEn,
+                entities: item.entities,
+              })),
+            }
+          : {}),
+        ...(reference?.responseCorrection
+          ? { responseCorrection: reference.responseCorrection }
+          : {}),
+      }),
+      context.provider === 'gemini'
+        ? {
+            ...RESULT_SCHEMA,
+            properties: {
+              items: {
+                ...RESULT_SCHEMA.properties.items,
+                minItems: items.length,
+                maxItems: items.length,
+                items: {
+                  ...RESULT_SCHEMA.properties.items.items,
+                  properties: {
+                    ...RESULT_SCHEMA.properties.items.items.properties,
+                    id: { type: 'string', enum: items.map((item) => item.id) },
+                  },
+                },
+              },
+            },
+          }
+        : RESULT_SCHEMA,
+    );
   }
 
   private parse(
     items: TranslationItem[],
     outputText: string,
+    context: TranslationContext,
   ): TranslatedItem[] {
+    const label = providerLabels[context.provider];
+    const descriptions: Record<string, string> = {
+      INVALID_JSON: '번역 응답을 읽지 못해',
+      UNKNOWN_ITEM_ID: '번역 항목을 기사의 문단·사진 설명과 연결하지 못해',
+      DUPLICATE_ITEM_ID: '하나의 문단·사진 설명에 중복된 번역 항목이 반환되어',
+      ENTITY_ARRAY_INVALID: '명칭 정보의 형식을 확인하지 못해',
+      ENTITY_SHAPE_INVALID: '명칭 정보의 필수 값이나 형식을 확인하지 못해',
+      ENTITY_SOURCE_MISMATCH: '명칭 정보의 원문 표현을 기사에서 찾지 못해',
+      ENTITY_OCCURRENCE_MISMATCH:
+        '명칭 정보의 영문 표현 또는 등장 위치를 번역문에서 확인하지 못해',
+      ENTITY_SPAN_OVERLAP: '여러 명칭이 같은 번역 구간에 겹쳐 연결되어',
+    };
+    const invalid = (
+      reason: string,
+      itemIndex?: number,
+      entityIndex?: number,
+    ) => {
+      // Log only provider/model and fixed validation codes, never raw output,
+      // article text, request headers or credentials.
+      this.logger.warn(
+        `Translation response rejected: provider=${context.provider} model=${context.model} reason=${reason} itemIndex=${itemIndex ?? '-'} entityIndex=${entityIndex ?? '-'}`,
+      );
+      return new BadGatewayException({
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        validationReason: reason,
+        message: `${label} ${descriptions[reason] ?? '번역 응답 형식을 확인하지 못해'} 결과를 저장하지 못했습니다.`,
+      });
+    };
     let result: unknown;
     try {
       result = JSON.parse(outputText);
     } catch {
-      throw new BadGatewayException({
-        code: 'TRANSLATION_INVALID_RESPONSE',
-        message: 'OpenAI 응답을 해석할 수 없습니다.',
-      });
+      throw invalid('INVALID_JSON');
     }
 
     // 보낸 조각이 하나도 빠짐없이 번역돼 돌아왔는지 확인
-    const invalid = () =>
-      new BadGatewayException({
-        code: 'TRANSLATION_INVALID_RESPONSE',
-        message: 'OpenAI 번역 항목의 형식 또는 ID가 올바르지 않습니다.',
-      });
     if (
       !result ||
       typeof result !== 'object' ||
       !('items' in result) ||
       !Array.isArray(result.items)
     )
-      throw invalid();
+      throw invalid('INVALID_ITEMS');
     const expected = new Set(items.map((item) => item.id));
     const translated = new Map<string, string>();
     const issues = new Map<string, (string | TranslationIssue)[]>();
     const entities = new Map<string, TranslatedEntity[]>();
-    for (const item of result.items as unknown[]) {
+    for (const [itemIndex, item] of (result.items as unknown[]).entries()) {
       if (
         !item ||
         typeof item !== 'object' ||
@@ -283,11 +387,12 @@ export class LlmClient {
         !('entities' in item) ||
         typeof item.id !== 'string' ||
         typeof item.textEn !== 'string' ||
-        !isIssueArray(item.issues) ||
-        !expected.has(item.id) ||
-        translated.has(item.id)
+        !isIssueArray(item.issues)
       )
-        throw invalid();
+        throw invalid('INVALID_ITEM', itemIndex);
+      if (!expected.has(item.id)) throw invalid('UNKNOWN_ITEM_ID', itemIndex);
+      if (translated.has(item.id))
+        throw invalid('DUPLICATE_ITEM_ID', itemIndex);
       translated.set(item.id, item.textEn.trim());
       issues.set(
         item.id,
@@ -296,10 +401,14 @@ export class LlmClient {
           .filter((issue) => typeof issue !== 'string' || issue),
       );
       if ('entities' in item) {
-        if (!Array.isArray(item.entities)) throw invalid();
+        if (!Array.isArray(item.entities))
+          throw invalid('ENTITY_ARRAY_INVALID', itemIndex);
         const spans: { start: number; end: number }[] = [];
-        for (const raw of item.entities as unknown[]) {
-          if (!raw || typeof raw !== 'object') throw invalid();
+        for (const [entityIndex, raw] of (
+          item.entities as unknown[]
+        ).entries()) {
+          if (!raw || typeof raw !== 'object')
+            throw invalid('ENTITY_SHAPE_INVALID', itemIndex, entityIndex);
           const entity = raw as Record<string, unknown>;
           if (
             !['entityKey', 'source', 'translation', 'reason'].every(
@@ -313,23 +422,27 @@ export class LlmClient {
             ) ||
             !['name', 'alias'].includes(String(entity.role)) ||
             !Number.isInteger(entity.occurrence) ||
-            Number(entity.occurrence) < 0 ||
+            Number(entity.occurrence) < 0
+          )
+            throw invalid('ENTITY_SHAPE_INVALID', itemIndex, entityIndex);
+          if (
             !items
               .find((source) => source.id === item.id)!
               .textKo.includes(String(entity.source))
           )
-            throw invalid();
+            throw invalid('ENTITY_SOURCE_MISMATCH', itemIndex, entityIndex);
           const span = nameSpans(
             item.textEn.trim(),
             String(entity.translation),
           )[Number(entity.occurrence)];
+          if (!span)
+            throw invalid('ENTITY_OCCURRENCE_MISMATCH', itemIndex, entityIndex);
           if (
-            !span ||
             spans.some(
               (other) => span.start < other.end && span.end > other.start,
             )
           )
-            throw invalid();
+            throw invalid('ENTITY_SPAN_OVERLAP', itemIndex, entityIndex);
           spans.push(span);
         }
         entities.set(
@@ -350,7 +463,7 @@ export class LlmClient {
     if (missing.length > 0) {
       throw new BadGatewayException({
         code: 'TRANSLATION_INCOMPLETE',
-        message: `번역되지 않은 항목이 있습니다: ${missing.map((item) => item.id).join(', ')}`,
+        message: `${label} 응답에 번역되지 않은 항목이 ${missing.length}개 있어 결과를 저장하지 못했습니다.`,
       });
     }
     return items.map((item) => ({

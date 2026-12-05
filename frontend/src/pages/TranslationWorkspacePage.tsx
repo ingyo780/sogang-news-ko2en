@@ -11,6 +11,8 @@ import {
   translateArticle,
   updateSourceDate,
   updateArticleCategory,
+  translationSnapshot,
+  shouldStopTranslationBatch,
 } from "../api/articles";
 import type { TranslationConfiguration } from "../api/articles";
 import type { Article, ReviewEntity, ArticleCategory } from "../types";
@@ -48,6 +50,7 @@ import { confirmPublish } from "../utils/confirmPublish";
 import {
   mapConcurrent,
   readTranslationSelection,
+  readTranslationSettings,
 } from "../utils/translationSelection";
 
 type Editor = {
@@ -78,11 +81,16 @@ export default function TranslationWorkspacePage() {
   const [params] = useSearchParams();
   const ids = useMemo(() => readTranslationSelection(params), [params]);
   const autoStart = params.get("start") === "1";
+  const selectionSettings = useMemo(
+    () => readTranslationSettings(params),
+    [params],
+  );
   return (
     <TranslationWorkspace
       key={`${ids.join(",")}:${autoStart}`}
       ids={ids}
       autoStart={autoStart}
+      selectionSettings={selectionSettings}
     />
   );
 }
@@ -90,9 +98,11 @@ export default function TranslationWorkspacePage() {
 function TranslationWorkspace({
   ids,
   autoStart,
+  selectionSettings,
 }: {
   ids: string[];
   autoStart: boolean;
+  selectionSettings: import("../api/articles").TranslationSnapshot;
 }) {
   const [articles, setArticles] = useState<Article[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -230,6 +240,7 @@ function TranslationWorkspace({
         );
         if (!pending.length) return;
         running.current = true;
+        let stoppedOnServiceError = false;
         for (const [index, article] of pending.entries()) {
           if (!active) break;
           setBusyLabel(`${index + 1}/${pending.length}건 번역 중`);
@@ -239,26 +250,39 @@ function TranslationWorkspace({
             if (!request) {
               request = translateArticle(article.id, {
                 expectedUpdatedAt: article.updatedAt,
+                ...(selectionSettings.translationCredentialId
+                  ? selectionSettings
+                  : translationSnapshot(configuration)),
               });
               translationRequests.current.set(article.id, request);
             }
             const translated = await request;
             if (active) updateArticle(translated);
           } catch (error) {
+            const failure = asApiError(error);
             if (active)
               setError(
                 new ApiError(
-                  asApiError(error).code,
+                  failure.code,
                   `${articleTitle(article)}: ${messageOf(error)}`,
+                  failure.status,
+                  failure.checks,
+                  failure.validationReason,
                 ),
               );
             const latest = await getArticle(article.id).catch(() => null);
             if (active && latest) updateArticle(latest);
+            if (shouldStopTranslationBatch(failure.code)) {
+              stoppedOnServiceError = true;
+              break;
+            }
           }
         }
         if (active)
           setNotice(
-            "번역이 끝났습니다. 원문과 영문을 대조하고 우측 확인 필요 항목을 검토해 주세요.",
+            stoppedOnServiceError
+              ? "번역을 중단했습니다. 표시된 오류를 해결한 뒤 남은 기사를 다시 번역해 주세요."
+              : "번역 처리를 마쳤습니다. 처리 상태와 오류를 확인하고 원문과 영문을 검토해 주세요.",
           );
       } catch (error) {
         if (active) setError(asApiError(error));
@@ -274,7 +298,22 @@ function TranslationWorkspace({
     return () => {
       active = false;
     };
-  }, [ids, autoStart, updateArticle]);
+  }, [ids, autoStart, updateArticle, selectionSettings]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (!running.current)
+        void getTranslationConfiguration()
+          .then(setConfig)
+          .catch(() => undefined);
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("sogang:translation-settings", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("sogang:translation-settings", refresh);
+    };
+  }, []);
 
   const pollingIds = articles
     .filter((article) => ["TRANSLATING", "PUBLISHING"].includes(article.status))
@@ -558,7 +597,7 @@ function TranslationWorkspace({
   }
   async function retranslate() {
     setErrorContext("translation");
-    if (!article || !draft || running.current || !config?.configured) return;
+    if (!article || !draft || running.current) return;
     running.current = true;
     setBusyLabel("번역 중");
     setError("");
@@ -571,6 +610,7 @@ function TranslationWorkspace({
       }
       updateArticle({ ...source, status: "TRANSLATING" });
       const value = await translateArticle(source.id, {
+        ...translationSnapshot(await getTranslationConfiguration()),
         expectedUpdatedAt: source.updatedAt,
         instructions: instructions.trim(),
       });
@@ -919,14 +959,23 @@ function TranslationWorkspace({
               </a>
             )}
             <span className="hint">
-              {dirty ? "저장되지 않은 변경 있음" : "저장된 내용"} · 모델{" "}
+              {dirty ? "저장되지 않은 변경 있음" : "저장된 내용"} · 새 번역 모델{" "}
               {config?.model || "확인 중"}
             </span>
           </div>
           {config && !config.configured && (
             <p className="hint">
-              번역 연결이 설정되지 않았습니다. 저장된 번역의 검증·수정은 계속
-              진행할 수 있습니다.
+              수집 화면에서 API 키와 모델을 연결해 주세요. 저장된 번역의
+              검증·수정은 계속 진행할 수 있습니다.
+            </p>
+          )}
+          {article.translationModel && (
+            <p className="hint">
+              저장된 번역: {article.translationProvider} ·{" "}
+              {article.translationModel}
+              {article.translatedAt
+                ? ` · ${new Date(article.translatedAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })} (한국 시간)`
+                : ""}
             </p>
           )}
           {/* 국문·영문 대조: 문단마다 한 줄(왼쪽 국문, 오른쪽 영문)에 놓여 함께 스크롤된다 */}

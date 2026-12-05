@@ -8,6 +8,27 @@ const environment = {
 };
 
 describe('WordPress publishing configuration', () => {
+  it('requires a separate encryption key for production credential storage', () => {
+    expect(() =>
+      validateEnvironment({ ...environment, NODE_ENV: 'production' }),
+    ).toThrow('TRANSLATION_ENCRYPTION_KEY');
+    const key = Buffer.alloc(32, 7).toString('base64');
+    expect(
+      validateEnvironment({
+        ...environment,
+        NODE_ENV: 'production',
+        TRANSLATION_ENCRYPTION_KEY: key,
+      }).TRANSLATION_ENCRYPTION_KEY,
+    ).toBe(key);
+  });
+  it('rejects malformed encryption keys rather than silently changing them', () => {
+    expect(() =>
+      validateEnvironment({
+        ...environment,
+        TRANSLATION_ENCRYPTION_KEY: 'too-short',
+      }),
+    ).toThrow('32-byte');
+  });
   it('allows local HTTP for the Docker test site', () => {
     expect(
       validateEnvironment({

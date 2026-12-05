@@ -3,7 +3,85 @@ import assert from "node:assert/strict";
 import { parseWorkspace } from "../src/utils/collectionWorkspace.ts";
 import { getErrorGuide } from "../src/utils/errorGuides.ts";
 import { ApiError, asApiError } from "../src/utils/apiError.ts";
-import { getArticle } from "../src/api/articles.ts";
+import {
+  getArticle,
+  isTranslationConnectionError,
+  shouldStopTranslationBatch,
+} from "../src/api/articles.ts";
+
+test("temporary provider outages use a service recovery guide rather than a key or quota warning", () => {
+  const guide = getErrorGuide("TRANSLATION_SERVICE_UNAVAILABLE", "translation");
+  assert.match(guide.title, /일시적/);
+  assert.match(guide.instruction, /잠시 후/);
+  assert.doesNotMatch(guide.instruction, /잔액|할당량|API 키/);
+  assert.equal(guide.action, "refresh");
+});
+
+test("daily Gemini limits stop a translation batch and explain model selection or quota reset", () => {
+  const guide = getErrorGuide(
+    "TRANSLATION_DAILY_QUOTA_EXCEEDED",
+    "translation",
+  );
+  assert.match(guide.title, /일일/);
+  assert.match(guide.instruction, /초기화/);
+  assert.match(guide.instruction, /다른 지원 모델/);
+  assert.equal(
+    isTranslationConnectionError("TRANSLATION_DAILY_QUOTA_EXCEEDED"),
+    true,
+  );
+  assert.equal(isTranslationConnectionError("TRANSLATION_RATE_LIMITED"), false);
+  assert.equal(
+    shouldStopTranslationBatch("TRANSLATION_DAILY_QUOTA_EXCEEDED"),
+    true,
+  );
+  assert.equal(
+    shouldStopTranslationBatch("TRANSLATION_SERVICE_UNAVAILABLE"),
+    true,
+  );
+  assert.equal(shouldStopTranslationBatch("TRANSLATION_RATE_LIMITED"), true);
+  assert.equal(
+    shouldStopTranslationBatch("TRANSLATION_INVALID_RESPONSE"),
+    false,
+  );
+});
+
+test("translation response validation keeps diagnostic codes and points to model output recovery", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        code: "TRANSLATION_INVALID_RESPONSE",
+        message: "Gemini 명칭 정보 검증 실패",
+        validationReason: "ENTITY_SPAN_OVERLAP",
+      }),
+      { status: 502 },
+    );
+  try {
+    await assert.rejects(
+      getArticle("article"),
+      (error) =>
+        error instanceof ApiError &&
+        error.validationReason === "ENTITY_SPAN_OVERLAP" &&
+        error.message.includes("Gemini"),
+    );
+    const guide = getErrorGuide("TRANSLATION_INVALID_RESPONSE", "translation");
+    assert.match(guide.title, /응답 검증/);
+    assert.doesNotMatch(guide.instruction, /관리자|사용량|잔액/);
+    assert.equal(guide.action, "refresh");
+    assert.equal(
+      new ApiError(
+        "TRANSLATION_INVALID_RESPONSE",
+        "failure",
+        502,
+        [],
+        "raw response text",
+      ).validationReason,
+      undefined,
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 test("working list restores only valid unique IDs and valid selection without relying on stale article content", () => {
   const id = "11111111-1111-4111-8111-111111111111";

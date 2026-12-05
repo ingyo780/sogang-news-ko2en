@@ -5,8 +5,9 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
+import { TranslationSelectionDto } from './translation-settings.dto.js';
 
-export class TranslateArticleDto {
+export class TranslateArticleDto extends TranslationSelectionDto {
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsString()
   @MaxLength(4000)

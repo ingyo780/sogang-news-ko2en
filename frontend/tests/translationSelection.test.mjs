@@ -4,9 +4,51 @@ import {
   readTranslationSelection,
   saveTranslationSelection,
   mapConcurrent,
+  readTranslationSettings,
 } from "../src/utils/translationSelection.ts";
 import { parseWorkspace } from "../src/utils/collectionWorkspace.ts";
 import { completeCollectionResults } from "../src/api/articles.ts";
+
+test("translation handoff pins only the credential reference and model", () => {
+  const original = globalThis.sessionStorage;
+  const data = new Map();
+  globalThis.sessionStorage = {
+    setItem: (key, value) => data.set(key, value),
+    getItem: (key) => data.get(key) ?? null,
+  };
+  try {
+    const snapshot = {
+      translationCredentialId: "11111111-1111-4111-8111-111111111111",
+      translationModel: "gpt-6.2-sol",
+    };
+    const selection = saveTranslationSelection(
+      ["22222222-2222-4222-8222-222222222222"],
+      snapshot,
+    );
+    assert.deepEqual(
+      readTranslationSettings(new URLSearchParams({ selection })),
+      snapshot,
+    );
+    assert.deepEqual(
+      readTranslationSettings(
+        new URLSearchParams({
+          credential: snapshot.translationCredentialId,
+          model: snapshot.translationModel,
+        }),
+      ),
+      snapshot,
+    );
+    assert.deepEqual(
+      readTranslationSettings(
+        new URLSearchParams({ credential: "wrong", model: "gpt-6.2-sol" }),
+      ),
+      {},
+    );
+    assert.ok([...data.values()].every((value) => !value.includes("apiKey")));
+  } finally {
+    globalThis.sessionStorage = original;
+  }
+});
 
 test("all pages of a completed collection are handed to the workspace", async () => {
   const original = globalThis.fetch;

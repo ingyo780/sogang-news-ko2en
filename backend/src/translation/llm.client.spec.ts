@@ -1,5 +1,6 @@
-import { ConfigService } from '@nestjs/config';
 import { LlmClient } from './llm.client.js';
+import { TranslationProviders } from './translation-provider.js';
+import { Logger } from '@nestjs/common';
 
 const { request, ApiFailure } = vi.hoisted(() => {
   class ApiFailure extends Error {
@@ -19,9 +20,23 @@ const items = [
   { id: 'body', textKo: '본문' },
 ];
 function client(key = 'test-key') {
-  return new LlmClient(
-    new ConfigService({ OPENAI_API_KEY: key, OPENAI_MODEL: 'test-model' }),
-  );
+  const llm = new LlmClient(new TranslationProviders());
+  const context = key
+    ? {
+        provider: 'openai' as const,
+        apiKey: key,
+        model: 'test-model',
+        credentialId: 'fixture',
+      }
+    : undefined;
+  return {
+    translate: (
+      items: Parameters<LlmClient['translate']>[0],
+      glossary?: Parameters<LlmClient['translate']>[1],
+      instructions?: string,
+      previous?: Parameters<LlmClient['translate']>[3],
+    ) => llm.translate(items, glossary, instructions, previous, context),
+  };
 }
 function respond(value: unknown) {
   request.mockResolvedValue({
@@ -32,6 +47,304 @@ function respond(value: unknown) {
 beforeEach(() => request.mockReset());
 
 describe('translation response validation', () => {
+  const geminiContext = {
+    provider: 'gemini' as const,
+    apiKey: 'private-fixture-key',
+    model: 'gemini-4-hydrogen',
+    credentialId: 'fixture',
+  };
+  it('preserves article context, order, captions and entity identities across Gemini groups', async () => {
+    const input = Array.from({ length: 8 }, (_, i) => ({
+      id: i === 7 ? 'image:photo' : `block:${i}`,
+      textKo: `홍길동이 방문했다. ${i}`,
+    }));
+    const providers = {
+      request: vi
+        .fn()
+        .mockImplementation(async (_context, _instructions, text, schema) => {
+          const payload = JSON.parse(text);
+          expect(payload.articleContext).toEqual(input);
+          expect(schema.properties.items.items.properties.id.enum).toEqual(
+            payload.items.map((item) => item.id),
+          );
+          if (payload.items[0].id === 'block:6') {
+            expect(payload.completedItems[0].entities[0].entityKey).toBe(
+              'hong',
+            );
+            expect(payload.completedItems[0].textEn).toBe('Hong visited.');
+          }
+          return JSON.stringify({
+            items: payload.items.map((item) => ({
+              id: item.id,
+              textEn: 'Hong visited.',
+              issues: [],
+              entities: [
+                {
+                  entityKey: 'hong',
+                  kind: 'person',
+                  source: '홍길동',
+                  translation: 'Hong',
+                  occurrence: 0,
+                  role: 'name',
+                  reason: '',
+                },
+              ],
+            })),
+          });
+        }),
+    };
+    const output = await new LlmClient(
+      providers as unknown as TranslationProviders,
+    ).translate(input, [], '', [], geminiContext);
+    expect(providers.request).toHaveBeenCalledTimes(2);
+    expect(output.map((item) => item.id)).toEqual(input.map((item) => item.id));
+    expect(output.at(-1)?.entities?.[0].entityKey).toBe('hong');
+  });
+  it.each(['gemini', 'openai', 'claude'] as const)(
+    'corrects a %s entity overlap once and validates the corrected response',
+    async (provider) => {
+      const entity = {
+        entityKey: 'sogang',
+        kind: 'organization',
+        source: '서강대학교',
+        translation: 'Sogang University',
+        occurrence: 0,
+        role: 'name',
+        reason: '',
+      };
+      const valid = {
+        items: [
+          {
+            id: 'body',
+            textEn: 'Sogang University hosted the event.',
+            issues: [],
+            entities: [entity],
+          },
+        ],
+      };
+      const invalid = {
+        items: [
+          {
+            ...valid.items[0],
+            entities: [
+              entity,
+              { ...entity, entityKey: 'sogang-short', translation: 'Sogang' },
+            ],
+          },
+        ],
+      };
+      const providers = {
+        request: vi
+          .fn()
+          .mockResolvedValueOnce(JSON.stringify(invalid))
+          .mockResolvedValueOnce(JSON.stringify(valid)),
+      };
+      const output = await new LlmClient(
+        providers as unknown as TranslationProviders,
+      ).translate(
+        [{ id: 'body', textKo: '서강대학교에서 행사를 열었다.' }],
+        [],
+        '',
+        [],
+        { ...geminiContext, provider },
+      );
+      expect(output[0].entities).toHaveLength(1);
+      expect(providers.request).toHaveBeenCalledTimes(2);
+      const correction = JSON.parse(
+        providers.request.mock.calls[1][2],
+      ).responseCorrection;
+      expect(correction.reason).toBe('ENTITY_SPAN_OVERLAP');
+      expect(JSON.parse(correction.previousResponse)).toEqual(invalid);
+    },
+  );
+  it('limits Gemini correction to one attempt for the entire article and rejects a still-invalid answer', async () => {
+    const providers = {
+      request: vi.fn().mockResolvedValue(JSON.stringify({ items: [] })),
+    };
+    await expect(
+      new LlmClient(providers as unknown as TranslationProviders).translate(
+        items,
+        [],
+        '',
+        [],
+        geminiContext,
+      ),
+    ).rejects.toMatchObject({ response: { code: 'TRANSLATION_INCOMPLETE' } });
+    expect(providers.request).toHaveBeenCalledTimes(2);
+  });
+  it('does not retry a Gemini network timeout as a response correction', async () => {
+    const providers = {
+      request: vi.fn().mockRejectedValue(
+        new (await import('@nestjs/common')).BadGatewayException({
+          code: 'TRANSLATION_TIMEOUT',
+        }),
+      ),
+    };
+    await expect(
+      new LlmClient(providers as unknown as TranslationProviders).translate(
+        items,
+        [],
+        '',
+        [],
+        geminiContext,
+      ),
+    ).rejects.toMatchObject({ response: { code: 'TRANSLATION_TIMEOUT' } });
+    expect(providers.request).toHaveBeenCalledTimes(1);
+  });
+  it('labels Gemini validation errors correctly and logs no key or response text', async () => {
+    const logger = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const providers = {
+      request: vi.fn().mockResolvedValue(
+        JSON.stringify({
+          items: [
+            {
+              id: 'body',
+              textEn: 'Hong visited.',
+              issues: [],
+              entities: [
+                {
+                  entityKey: 'hong',
+                  kind: 'person',
+                  source: '존재하지 않는 원문',
+                  translation: 'Hong',
+                  occurrence: 0,
+                  role: 'name',
+                  reason: '',
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    };
+    try {
+      await expect(
+        new LlmClient(providers as unknown as TranslationProviders).translate(
+          [{ id: 'body', textKo: '홍길동이 방문했다.' }],
+          [],
+          '',
+          [],
+          {
+            provider: 'gemini',
+            model: 'gemini-4-hydrogen',
+            credentialId: 'fixture',
+            apiKey: 'private-fixture-api-key',
+          },
+        ),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'TRANSLATION_INVALID_RESPONSE',
+          validationReason: 'ENTITY_SOURCE_MISMATCH',
+          message: expect.stringContaining('Gemini'),
+        },
+      });
+      const logs = JSON.stringify(logger.mock.calls);
+      expect(logs).toContain('provider=gemini');
+      expect(logs).toContain('reason=ENTITY_SOURCE_MISMATCH');
+      expect(logs).not.toContain('private-fixture-api-key');
+      expect(logs).not.toContain('존재하지 않는 원문');
+      expect(logs).not.toContain('Hong visited.');
+    } finally {
+      logger.mockRestore();
+    }
+  });
+  it('identifies malformed JSON without naming the wrong provider', async () => {
+    request.mockResolvedValueOnce({
+      status: 'completed',
+      output_text: '{bad-json',
+    });
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: {
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        validationReason: 'INVALID_JSON',
+        message: expect.stringContaining('GPT'),
+      },
+    });
+  });
+  it.each([
+    [
+      'UNKNOWN_ITEM_ID',
+      [{ id: 'unknown', textEn: 'Title', issues: [], entities: [] }],
+    ],
+    [
+      'DUPLICATE_ITEM_ID',
+      [
+        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+      ],
+    ],
+  ])(
+    'distinguishes %s from entity alignment problems',
+    async (reason, values) => {
+      respond({ items: values });
+      await expect(client().translate(items)).rejects.toMatchObject({
+        response: { validationReason: reason },
+      });
+    },
+  );
+  it.each([
+    [
+      'ENTITY_OCCURRENCE_MISMATCH',
+      [
+        {
+          entityKey: 'hong',
+          kind: 'person',
+          source: '홍길동',
+          translation: 'Hong',
+          occurrence: 1,
+          role: 'name',
+          reason: '',
+        },
+      ],
+    ],
+    [
+      'ENTITY_SPAN_OVERLAP',
+      [
+        {
+          entityKey: 'hong',
+          kind: 'person',
+          source: '홍길동',
+          translation: 'Hong',
+          occurrence: 0,
+          role: 'name',
+          reason: '',
+        },
+        {
+          entityKey: 'hong',
+          kind: 'person',
+          source: '홍길동',
+          translation: 'Hong',
+          occurrence: 0,
+          role: 'name',
+          reason: '',
+        },
+      ],
+    ],
+  ])('preserves strict rejection and reports %s', async (reason, entities) => {
+    respond({
+      items: [{ id: 'body', textEn: 'Hong visited.', issues: [], entities }],
+    });
+    await expect(
+      client().translate([{ id: 'body', textKo: '홍길동이 방문했다.' }]),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        validationReason: reason,
+      },
+    });
+  });
+  it('reports OpenAI timeouts without retrying or exposing error details', async () => {
+    class APIConnectionTimeoutError extends Error {}
+    request.mockRejectedValueOnce(
+      new APIConnectionTimeoutError('private request'),
+    );
+    await expect(client().translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_TIMEOUT' },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it('does not trust server-only canonical source metadata returned by a model', async () => {
     respond({
       items: [
@@ -130,15 +443,11 @@ describe('translation response validation', () => {
     );
     expect(request.mock.calls[0][0].text.format.strict).toBe(true);
   });
-  it('exposes configuration without exposing the API key', () => {
-    expect(client('private-test-key').configuration()).toEqual({
-      configured: true,
-      model: 'test-model',
+  it('requires an explicit credential context instead of a server-wide key', async () => {
+    await expect(client('').translate(items)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_NOT_CONFIGURED' },
     });
-    expect(client('').configuration()).toEqual({
-      configured: false,
-      model: 'test-model',
-    });
+    expect(request).not.toHaveBeenCalled();
   });
   it('matches IDs rather than output order and preserves line breaks', async () => {
     respond({
@@ -244,7 +553,7 @@ describe('translation response validation', () => {
   it('maps API errors and incomplete responses to explicit errors', async () => {
     request.mockRejectedValueOnce(new ApiFailure('quota'));
     await expect(client().translate(items)).rejects.toMatchObject({
-      response: { code: 'TRANSLATION_API_FAILED' },
+      response: { code: 'TRANSLATION_RATE_LIMITED' },
     });
     request.mockResolvedValueOnce({ status: 'incomplete', output_text: '' });
     await expect(client().translate(items)).rejects.toMatchObject({

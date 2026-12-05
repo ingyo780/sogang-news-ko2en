@@ -125,10 +125,21 @@ export function validateEnvironment(config: Record<string, unknown>) {
     );
   }
 
-    const openaiApiKey = readString(config, 'OPENAI_API_KEY').trim();
+  const encryptionKey = readString(config, 'TRANSLATION_ENCRYPTION_KEY').trim();
+  if (
+    encryptionKey &&
+    (!/^[A-Za-z0-9+/]{43}=$/.test(encryptionKey) ||
+      Buffer.from(encryptionKey, 'base64').length !== 32)
+  )
+    throw new Error(
+      'TRANSLATION_ENCRYPTION_KEY must be a base64-encoded 32-byte key.',
+    );
+  if (nodeEnv === 'production' && !encryptionKey)
+    throw new Error('TRANSLATION_ENCRYPTION_KEY is required in production.');
+  const openaiApiKey = readString(config, 'OPENAI_API_KEY').trim();
   const openaiModel = readString(config, 'OPENAI_MODEL', 'gpt-6.2-sol').trim();
   if (!openaiModel) throw new Error('OPENAI_MODEL must not be empty.');
-  
+
   return {
     NODE_ENV: nodeEnv,
     HOST: host,
@@ -143,5 +154,6 @@ export function validateEnvironment(config: Record<string, unknown>) {
     WP_APP_PASSWORD: wpAppPassword,
     OPENAI_API_KEY: openaiApiKey,
     OPENAI_MODEL: openaiModel,
+    TRANSLATION_ENCRYPTION_KEY: encryptionKey,
   };
 }

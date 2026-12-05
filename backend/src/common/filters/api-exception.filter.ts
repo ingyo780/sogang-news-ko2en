@@ -15,6 +15,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     let code = 'INTERNAL_SERVER_ERROR';
     let message: string | string[] = '요청 처리 중 오류가 발생했습니다.';
     let checks: ReviewCheck[] = [];
+    let validationReason: string | undefined;
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -26,10 +27,17 @@ export class ApiExceptionFilter implements ExceptionFilter {
           code?: string;
           message?: string | string[];
           checks?: unknown;
+          validationReason?: unknown;
         };
         code = details.code ?? code;
         message = details.message ?? message;
         checks = readReviewChecks(details.checks);
+        if (
+          code === 'TRANSLATION_INVALID_RESPONSE' &&
+          typeof details.validationReason === 'string' &&
+          /^[A-Z_]{1,64}$/.test(details.validationReason)
+        )
+          validationReason = details.validationReason;
       }
     } else if (
       exception instanceof Prisma.PrismaClientKnownRequestError &&
@@ -49,13 +57,12 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (statusCode >= 500) {
       this.logger.error(`Request failed: ${code}`);
     }
-    response
-      .status(statusCode)
-      .json({
-        statusCode,
-        code,
-        message,
-        ...(checks.length ? { checks } : {}),
-      });
+    response.status(statusCode).json({
+      statusCode,
+      code,
+      message,
+      ...(checks.length ? { checks } : {}),
+      ...(validationReason ? { validationReason } : {}),
+    });
   }
 }

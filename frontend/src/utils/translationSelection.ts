@@ -1,8 +1,45 @@
 const prefix = "sogang.translation-selection.";
-export function saveTranslationSelection(ids: string[]): string {
+export function saveTranslationSelection(
+  ids: string[],
+  settings: {
+    translationCredentialId?: string;
+    translationModel?: string;
+  } = {},
+): string {
   const id = crypto.randomUUID();
   sessionStorage.setItem(prefix + id, JSON.stringify([...new Set(ids)]));
+  sessionStorage.setItem(prefix + id + ".settings", JSON.stringify(settings));
   return id;
+}
+export function readTranslationSettings(params: URLSearchParams): {
+  translationCredentialId?: string;
+  translationModel?: string;
+} {
+  try {
+    const value = params.has("selection")
+      ? JSON.parse(
+          sessionStorage.getItem(
+            prefix + params.get("selection") + ".settings",
+          ) ?? "{}",
+        )
+      : {
+          translationCredentialId: params.get("credential"),
+          translationModel: params.get("model"),
+        };
+    return typeof value.translationCredentialId === "string" &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(
+        value.translationCredentialId,
+      ) &&
+      typeof value.translationModel === "string" &&
+      /^[a-zA-Z0-9._-]{1,100}$/.test(value.translationModel)
+      ? {
+          translationCredentialId: value.translationCredentialId,
+          translationModel: value.translationModel,
+        }
+      : {};
+  } catch {
+    return {};
+  }
 }
 export function readTranslationSelection(params: URLSearchParams): string[] {
   try {

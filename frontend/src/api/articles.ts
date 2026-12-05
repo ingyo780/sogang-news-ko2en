@@ -14,13 +14,58 @@ import { ApiError, readReviewChecks } from "../utils/apiError.ts";
 
 export interface TranslationConfiguration {
   configured: boolean;
+  provider: TranslationProvider | null;
   model: string;
+  credentialId: string | null;
+  expiresAt: string | null;
+  providers: {
+    id: TranslationProvider;
+    label: string;
+    connected: boolean;
+    credentialId: string | null;
+    models: { id: string; label: string }[];
+    expiresAt: string | null;
+  }[];
+}
+export type TranslationProvider = "openai" | "gemini" | "claude";
+export interface TranslationSnapshot {
+  translationCredentialId?: string;
+  translationModel?: string;
+}
+export function translationSnapshot(
+  config: TranslationConfiguration | null,
+): TranslationSnapshot {
+  return config?.configured && config.credentialId
+    ? {
+        translationCredentialId: config.credentialId,
+        translationModel: config.model,
+      }
+    : {};
+}
+export function isTranslationConnectionError(code: string) {
+  return [
+    "TRANSLATION_NOT_CONFIGURED",
+    "TRANSLATION_CREDENTIAL_EXPIRED",
+    "TRANSLATION_INVALID_KEY",
+    "TRANSLATION_PERMISSION_DENIED",
+    "TRANSLATION_QUOTA_EXCEEDED",
+    "TRANSLATION_DAILY_QUOTA_EXCEEDED",
+  ].includes(code);
+}
+
+export function shouldStopTranslationBatch(code: string) {
+  return (
+    isTranslationConnectionError(code) ||
+    ["TRANSLATION_SERVICE_UNAVAILABLE", "TRANSLATION_RATE_LIMITED"].includes(
+      code,
+    )
+  );
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(path, { ...options, credentials: "same-origin" });
   } catch {
     throw new ApiError(
       "NETWORK_ERROR",
@@ -51,6 +96,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           ? body.checks
           : null,
       ),
+      body &&
+        typeof body === "object" &&
+        "validationReason" in body &&
+        typeof body.validationReason === "string"
+        ? body.validationReason
+        : undefined,
     );
   }
   if (body === null)
@@ -224,12 +275,50 @@ export async function collectArticle(url: string): Promise<CollectedArticle> {
     collectionOrigin: result.collectionOrigin,
   };
 }
-export function getTranslationConfiguration(): Promise<TranslationConfiguration> {
-  return request("/api/translation/config");
+export async function getTranslationConfiguration(): Promise<TranslationConfiguration> {
+  const config = await request<TranslationConfiguration>(
+    "/api/translation/config",
+  );
+  if (!Array.isArray(config.providers))
+    throw new ApiError(
+      "TRANSLATION_SETTINGS_UNAVAILABLE",
+      "실행 중인 백엔드를 최신 코드로 다시 시작해 주세요. 번역 API 설정을 불러올 수 없습니다.",
+    );
+  return config;
+}
+export function connectTranslation(
+  provider: TranslationProvider,
+  apiKey: string,
+): Promise<TranslationConfiguration> {
+  return request("/api/translation/credentials", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, apiKey }),
+  });
+}
+export function applyTranslationSettings(
+  credentialId: string,
+  model: string,
+): Promise<TranslationConfiguration> {
+  return request("/api/translation/config", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ credentialId, model }),
+  });
+}
+export function disconnectTranslation(
+  provider: TranslationProvider,
+): Promise<TranslationConfiguration> {
+  return request(`/api/translation/credentials/${provider}`, {
+    method: "DELETE",
+  });
 }
 export function translateArticle(
   id: string,
-  input: { instructions?: string; expectedUpdatedAt?: string } = {},
+  input: {
+    instructions?: string;
+    expectedUpdatedAt?: string;
+  } & TranslationSnapshot = {},
 ): Promise<Article> {
   return request(`/api/articles/${encodeURIComponent(id)}/translate`, {
     method: "POST",
@@ -285,12 +374,30 @@ export function reconcilePublication(id: string): Promise<Publication> {
 export function createAutomaticPublication(input: {
   requestId: string;
   articleIds: string[];
+  translationCredentialId?: string;
+  translationModel?: string;
 }): Promise<import("../types").AutomaticPublicationBatch> {
   return request("/api/automatic-publications", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
+}
+export function resumeAutomaticPublication(
+  id: string,
+): Promise<import("../types").AutomaticPublicationBatch> {
+  return request(
+    `/api/automatic-publications/${encodeURIComponent(id)}/resume`,
+    { method: "POST" },
+  );
+}
+export function cancelAutomaticPublication(
+  id: string,
+): Promise<import("../types").AutomaticPublicationBatch> {
+  return request(
+    `/api/automatic-publications/${encodeURIComponent(id)}/cancel`,
+    { method: "POST" },
+  );
 }
 export function getAutomaticPublication(
   id: string,

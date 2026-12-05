@@ -40,6 +40,9 @@ const articleSelect = {
   reviewedVersion: true,
   reviewedAt: true,
   translationInstructions: true,
+  translationProvider: true,
+  translationModel: true,
+  translatedAt: true,
   reviewIssues: true,
   images: {
     orderBy: { position: 'asc' },
@@ -95,6 +98,9 @@ function toArticle(
     reviewedVersion: record.reviewedVersion,
     reviewedAt: record.reviewedAt?.toISOString() ?? null,
     translationInstructions: record.translationInstructions,
+    translationProvider: record.translationProvider,
+    translationModel: record.translationModel,
+    translatedAt: record.translatedAt?.toISOString() ?? null,
     reviewIssues: review.issues,
     reviewEntities: review.entities,
   };
@@ -127,6 +133,9 @@ function toSummary(
     reviewedVersion: article.reviewedVersion,
     reviewedAt: article.reviewedAt,
     translationInstructions: article.translationInstructions,
+    translationProvider: article.translationProvider,
+    translationModel: article.translationModel,
+    translatedAt: article.translatedAt,
     titleKo: titles.map((block) => block.textKo).join('\n'),
     titleEn: titles.every((block) => block.textEn !== null)
       ? titles.map((block) => block.textEn).join('\n')

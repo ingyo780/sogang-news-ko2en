@@ -5,8 +5,9 @@ import {
   IsArray,
   IsUUID,
 } from 'class-validator';
+import { TranslationSelectionDto } from '../../translation/dto/translation-settings.dto.js';
 
-export class CreateAutomaticPublicationDto {
+export class CreateAutomaticPublicationDto extends TranslationSelectionDto {
   @IsUUID()
   requestId!: string;
 

@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  cancelAutomaticPublication,
   createAutomaticPublication,
   getAutomaticPublication,
+  resumeAutomaticPublication,
+  translationSnapshot,
+} from "../api/articles";
+import type {
+  TranslationConfiguration,
+  TranslationSnapshot,
 } from "../api/articles";
 import type { AutomaticPublicationBatch } from "../types";
 import { asApiError } from "../utils/apiError";
@@ -9,7 +16,10 @@ import type { ApiError } from "../utils/apiError";
 import ErrorNotice from "./ErrorNotice";
 
 const storageKey = "sogang.automatic-publication.v1";
-type Request = { requestId: string; articleIds: string[] };
+type Request = {
+  requestId: string;
+  articleIds: string[];
+} & TranslationSnapshot;
 function loadRequest(): Request | null {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -33,16 +43,19 @@ const labels = {
   PUBLISHED: "게시 완료",
   FAILED: "실패",
   UNKNOWN: "게시 결과 확인 필요",
+  WAITING_CREDENTIALS: "API 재연결 대기",
 };
 
 export default function AutomaticPublicationPanel({
   articleIds,
   disabled,
   onComplete,
+  configuration,
 }: {
   articleIds: string[];
   disabled: boolean;
   onComplete: () => void;
+  configuration: TranslationConfiguration | null;
 }) {
   const [request, setRequest] = useState(loadRequest);
   const [job, setJob] = useState<AutomaticPublicationBatch | null>(null);
@@ -50,7 +63,8 @@ export default function AutomaticPublicationPanel({
   const [tick, setTick] = useState(0);
   const notified = useRef("");
   const submitting = useRef(false);
-  const running = !!request && !job?.completed && !error;
+  const running =
+    !!request && !job?.completed && !job?.waitingForCredentials && !error;
   const pending = !!request && !job?.completed;
 
   useEffect(() => {
@@ -98,7 +112,11 @@ export default function AutomaticPublicationPanel({
   function start() {
     if (!articleIds.length || submitting.current || running) return;
     submitting.current = true;
-    const value = { requestId: crypto.randomUUID(), articleIds };
+    const value = {
+      requestId: crypto.randomUUID(),
+      articleIds,
+      ...translationSnapshot(configuration),
+    };
     try {
       localStorage.setItem(storageKey, JSON.stringify(value));
     } catch {
@@ -108,39 +126,95 @@ export default function AutomaticPublicationPanel({
     setJob(null);
     setRequest(value);
   }
+  function cancelRemaining() {
+    if (!request || !job) return;
+    const remaining = job.items.filter((item) =>
+      ["QUEUED", "WAITING_CREDENTIALS"].includes(item.state),
+    ).length;
+    if (
+      !window.confirm(
+        `아직 시작하지 않은 ${remaining}건의 자동 게시를 취소할까요? 처리 중인 기사는 그대로 완료됩니다.`,
+      )
+    )
+      return;
+    setError(null);
+    void cancelAutomaticPublication(request.requestId)
+      .then((value) => {
+        setJob(value);
+        setTick((current) => current + 1);
+      })
+      .catch((cause) => setError(asApiError(cause)));
+  }
+  const isCancelled = (item: AutomaticPublicationBatch["items"][number]) =>
+    item.error?.code === "AUTOMATIC_PUBLICATION_CANCELLED";
   const published =
     job?.items.filter((item) => item.state === "PUBLISHED").length ?? 0;
   const failed =
-    job?.items.filter((item) => ["FAILED", "UNKNOWN"].includes(item.state))
-      .length ?? 0;
+    job?.items.filter(
+      (item) =>
+        ["FAILED", "UNKNOWN"].includes(item.state) && !isCancelled(item),
+    ).length ?? 0;
+  const cancelled = job?.items.filter(isCancelled).length ?? 0;
   return (
     <div className="automatic-publication">
       <button
         className="automatic-publish-button"
         disabled={running || (!pending && disabled)}
         onClick={
-          pending
+          job?.waitingForCredentials
             ? () => {
-                setError(null);
-                setTick((value) => value + 1);
+                if (request) {
+                  setError(null);
+                  void resumeAutomaticPublication(request.requestId)
+                    .then((value) => {
+                      setJob(value);
+                      setTick((current) => current + 1);
+                    })
+                    .catch((cause) => setError(asApiError(cause)));
+                }
               }
-            : start
+            : pending
+              ? () => {
+                  setError(null);
+                  setTick((value) => value + 1);
+                }
+              : start
         }
       >
-        {running
-          ? "번역 및 즉시 게시 진행 중…"
-          : pending
-            ? "자동 게시 진행 상태 다시 조회"
-            : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
+        {job?.waitingForCredentials
+          ? "현재 API 설정으로 남은 작업 재개"
+          : running
+            ? "번역 및 즉시 게시 진행 중…"
+            : pending
+              ? "자동 게시 진행 상태 다시 조회"
+              : "선택 기사 번역 및 즉시 게시 (검증 미실시)"}
       </button>
       <p className="hint">
         사람의 검증 없이 번역 후 게시합니다. 이미 번역된 기사는 현재 번역을
         사용합니다.
       </p>
+      {job?.translationModel && (
+        <p className="hint">
+          작업 모델: {job.translationProvider} · {job.translationModel}
+        </p>
+      )}
+      {job?.waitingForCredentials && (
+        <>
+          <p role="status">
+            API 연결을 확인해 주세요. 화면 상단에서 키와 모델을 적용한 뒤 남은
+            작업을 재개할 수 있습니다. 완료된 기사는 다시 처리하지 않고, 재개한
+            브라우저의 키로 번역합니다.
+          </p>
+          <button type="button" onClick={cancelRemaining}>
+            남은 작업 취소
+          </button>
+        </>
+      )}
       {job && (
         <div role="status" aria-live="polite">
           {job.items.length}건 중 게시 완료 {published}건
           {failed ? ` · 실패·확인 필요 ${failed}건` : ""}
+          {cancelled ? ` · 취소 ${cancelled}건` : ""}
           {job.completed ? " · 작업 종료" : ""}
         </div>
       )}
@@ -167,7 +241,7 @@ export default function AutomaticPublicationPanel({
           {job.items.map((item) => (
             <li key={item.articleId}>
               <strong>{item.title}</strong>
-              <span>{labels[item.state]}</span>
+              <span>{isCancelled(item) ? "취소됨" : labels[item.state]}</span>
               {item.error && <p className="error">{item.error.message}</p>}
               {item.publishedUrl && (
                 <a href={item.publishedUrl} target="_blank" rel="noreferrer">

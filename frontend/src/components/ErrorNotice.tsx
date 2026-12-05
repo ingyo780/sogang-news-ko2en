@@ -64,6 +64,9 @@ export default function ErrorNotice({
           <p>
             코드: {info.code}
             {articleId ? ` · 기사: ${articleId}` : ""}
+            {info.validationReason
+              ? ` · 검증 사유: ${info.validationReason}`
+              : ""}
           </p>
           <button
             onClick={async () => {
@@ -73,6 +76,7 @@ export default function ErrorNotice({
                     {
                       code: info.code,
                       message: info.message,
+                      validationReason: info.validationReason,
                       articleId,
                       at: new Date().toISOString(),
                     },

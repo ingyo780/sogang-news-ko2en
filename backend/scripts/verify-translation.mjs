@@ -1,9 +1,26 @@
 // Uses the running backend. One untranslated public article, one paid API request.
-// Credentials stay in the backend process and are never read or printed here.
+// Explicitly connects backend/.env's key through the browser-session API.
+// Credentials and the session cookie are never printed or included in reports.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config as loadEnvironment } from 'dotenv';
+
+loadEnvironment({
+  path: fileURLToPath(new URL('../.env', import.meta.url)),
+  quiet: true,
+});
+const provider = process.env.TRANSLATION_VERIFY_PROVIDER ?? 'openai';
+assert.ok(['openai', 'gemini', 'claude'].includes(provider));
+const apiKey =
+  provider === 'openai'
+    ? process.env.OPENAI_API_KEY
+    : provider === 'gemini'
+      ? process.env.GEMINI_API_KEY
+      : (process.env.ANTHROPIC_API_KEY ?? process.env.CLAUDE_API_KEY);
+assert.ok(apiKey, 'Configure the selected provider key in backend/.env.');
+let cookie = '';
 
 const origin = process.env.TRANSLATION_VERIFY_ORIGIN ?? 'http://127.0.0.1:3000';
 const sourceUrl =
@@ -12,8 +29,11 @@ const sourceUrl =
 async function api(route, options) {
   const response = await fetch(`${origin}/api/${route}`, {
     ...options,
+    headers: { ...options?.headers, ...(cookie ? { Cookie: cookie } : {}) },
     signal: AbortSignal.timeout(210000),
   });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';')[0];
   const body = await response.json();
   if (!response.ok)
     throw new Error(
@@ -21,12 +41,26 @@ async function api(route, options) {
     );
   return body;
 }
-const config = await api('translation/config');
-assert.equal(
-  config.configured,
-  true,
-  'Configure OPENAI_API_KEY in backend/.env and restart the backend.',
-);
+const connected = await api('translation/credentials', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ provider, apiKey }),
+});
+const connection = connected.providers.find((entry) => entry.id === provider);
+const preferred =
+  provider === 'openai'
+    ? (process.env.OPENAI_MODEL ?? 'gpt-6.2-sol')
+    : provider === 'gemini'
+      ? 'gemini-4-hydrogen'
+      : connection.models[0].id;
+const model =
+  connection.models.find((entry) => entry.id === preferred)?.id ??
+  connection.models[0].id;
+const config = await api('translation/config', {
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ credentialId: connection.credentialId, model }),
+});
 console.log(JSON.stringify({ phase: 'configured', model: config.model }));
 const article = await api('articles/collect', {
   method: 'POST',
@@ -65,11 +99,14 @@ const translated = await api(`articles/${article.id}/translate`, {
 // 미확인 항목이 있으면 NEEDS_CONFIRMATION, 없으면 IN_REVIEW
 assert.equal(
   translated.status,
-  translated.reviewIssues.some((issue) => !issue.resolved) ? 'NEEDS_CONFIRMATION' : 'IN_REVIEW',
+  translated.reviewIssues.some((issue) => !issue.resolved)
+    ? 'NEEDS_CONFIRMATION'
+    : 'IN_REVIEW',
 );
 assert.ok(
   translated.reviewIssues.every(
-    (issue) => typeof issue.resolved === 'boolean' && /^(text|image):/.test(issue.key),
+    (issue) =>
+      typeof issue.resolved === 'boolean' && /^(text|image):/.test(issue.key),
   ),
 );
 assert.deepEqual(
