@@ -106,16 +106,11 @@ export default function ArticleList({
                     <span className="category-badge">
                       {categoryLabels[article.category ?? "UNKNOWN"]}
                     </span>
-                    <span
-                      className={`collection-origin ${article.collectionOrigin}`}
-                    >
-                      {article.collectionOrigin === "database"
-                        ? "기존 기사 · DB에서 불러옴"
-                        : "새로 추출함"}
-                    </span>
-                    <span className="collection-status">
-                      {statusLabel[article.status]}
-                    </span>
+                    {article.status === "PUBLISHED" && (
+                      <span className="published-badge">
+                        {statusLabel.PUBLISHED}
+                      </span>
+                    )}
                   </span>
                 </span>
               </label>

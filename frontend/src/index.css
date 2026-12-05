@@ -165,6 +165,15 @@ button.icon-button {
 }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .panel-heading h2 { margin: 0; }
+/* 기사 수집 묶음 접기·펼치기 */
+.section-heading { display: flex; align-items: center; gap: 10px; }
+button.section-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; font-size: inherit; font-weight: inherit; }
+button.section-toggle:hover:not(:disabled) { background: none; color: var(--brand-dark); }
+button.section-toggle .toggle-icon { font-size: 0.8em; }
+button.section-toggle[aria-expanded="false"] .toggle-icon { transform: rotate(-90deg); }
+.collecting-indicator { color: var(--brand); font-size: 13px; font-weight: 400; }
+.restore-dialog h2 { margin: 0 0 10px; font-size: 18px; line-height: 1.5; }
+.restore-dialog .hint { margin: 0; }
 .history-filters { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr) minmax(140px, 1fr); gap: 16px; margin: 18px 0; }
 .history-list { max-height: 52dvh; overflow: auto; border: 1px solid #d8dde3; border-radius: 6px; }
 .history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
@@ -727,24 +736,14 @@ select.category-select {
   gap: 5px;
   margin-top: 5px;
 }
-.collection-origin,
-.collection-status {
+.published-badge {
   display: inline-block;
   border-radius: 4px;
   padding: 2px 6px;
   font-size: 12px;
-}
-.collection-origin.database {
-  color: #24527a;
-  background: #eaf2fa;
-}
-.collection-origin.extracted {
-  color: #236342;
-  background: #eaf5ed;
-}
-.collection-status {
-  color: #606b77;
-  background: #eef0f2;
+  font-weight: 600;
+  color: #fff;
+  background: #1f6feb;
 }
 .translation-segment {
   min-width: 0;

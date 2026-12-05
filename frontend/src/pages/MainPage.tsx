@@ -3,17 +3,35 @@ import type { FormEvent } from "react";
 import { collectArticle, getArticle, summarizeArticle } from "../api/articles";
 import CollectionHistoryDialog from "../components/CollectionHistoryDialog";
 import ErrorNotice from "../components/ErrorNotice";
+import RestoreDialog from "../components/RestoreDialog";
 import { ApiError, asApiError } from "../utils/apiError";
-import { loadWorkspace, persistWorkspace } from "../utils/collectionWorkspace";
+import {
+  loadLastWorkspace,
+  loadWorkspace,
+  persistWorkspace,
+  replacedWorkspace,
+  unfinishedWorkspace,
+} from "../utils/collectionWorkspace";
+import type { CollectionWorkspace } from "../utils/collectionWorkspace";
+import {
+  isSessionStarted,
+  markSessionStarted,
+  readSessionFlag,
+  writeSessionFlag,
+} from "../utils/sessionState";
 import ArticleList from "../components/ArticleList";
 import TranslationPanel from "../components/TranslationPanel";
 import PeriodCollectionPanel from "../components/PeriodCollectionPanel";
 import CategoryTabs from "../components/CategoryTabs";
 import { filterCategory } from "../utils/articleCategory";
 import type { CategoryFilter } from "../utils/articleCategory";
-import type { CollectedArticle } from "../types";
+import type { ArticleStatus, CollectedArticle } from "../types";
 import { normalizeArticleUrl } from "../utils/articleUrl";
 import { mapConcurrent } from "../utils/translationSelection";
+
+const hidePublishedKey = "sogang.session.hide-published.v1";
+const isPublished = (article: { status: ArticleStatus }) =>
+  article.status === "PUBLISHED";
 
 function MainPage() {
   const [mode, setMode] = useState<"url" | "period">("period");
@@ -21,7 +39,22 @@ function MainPage() {
   const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [workspace, setWorkspace] = useState(loadWorkspace);
   const [records, setRecords] = useState<Record<string, CollectedArticle>>({});
+  // 재시작(새 탭·브라우저를 열거나 로그아웃 후 로그인)이면 복구 여부를 정하기 전까지
+  // 지난 작업 목록(localStorage)을 덮어쓰지 않는다.
+  const [sessionReady, setSessionReady] = useState(isSessionStarted);
+  const [checkingPrevious, setCheckingPrevious] = useState(
+    () => !isSessionStarted() && loadLastWorkspace().ids.length > 0,
+  );
+  const [restoreOffer, setRestoreOffer] = useState<CollectionWorkspace | null>(
+    null,
+  );
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [collectionOpen, setCollectionOpen] = useState(true);
+  const [periodRunning, setPeriodRunning] = useState(false);
+  const [hidePublished, setHidePublished] = useState(() =>
+    readSessionFlag(hidePublishedKey),
+  );
+  const hidePublishedRef = useRef(hidePublished);
   const [restoring, setRestoring] = useState(!!workspace.ids.length);
   const [restoreTick, setRestoreTick] = useState(0);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -33,17 +66,83 @@ function MainPage() {
   );
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const collecting = useRef(false);
+  const urlForm = useRef<HTMLFormElement>(null);
   const articles = workspace.ids.flatMap((id) =>
     records[id] ? [records[id]] : [],
   );
-  const selectedUrls = articles
-    .filter((article) => workspace.selectedIds.includes(article.id))
-    .map((article) => article.sourceUrl);
-  const visibleArticles = filterCategory(articles, category);
+  const publishedCount = articles.filter(isPublished).length;
+  // 게시 완료 숨김이 켜져 있으면 목록·분류 건수·번역 대상에서 모두 뺀다.
+  const shownArticles = hidePublished
+    ? articles.filter((article) => !isPublished(article))
+    : articles;
+  const visibleArticles = filterCategory(shownArticles, category);
+  const targets = shownArticles.filter((article) =>
+    workspace.selectedIds.includes(article.id),
+  );
+  const selectedUrls = targets.map((article) => article.sourceUrl);
+
   useEffect(() => {
-    const saved = persistWorkspace(workspace);
+    const saved = persistWorkspace(workspace, sessionReady);
     queueMicrotask(() => setStorageFailed(!saved));
-  }, [workspace]);
+  }, [workspace, sessionReady]);
+  useEffect(() => {
+    hidePublishedRef.current = hidePublished;
+    writeSessionFlag(hidePublishedKey, hidePublished);
+  }, [hidePublished]);
+
+  // 재시작 후 첫 진입: 지난 목록에서 번역을 시작했지만 검증 전인 기사가 있으면 복구를 묻는다.
+  useEffect(() => {
+    if (sessionReady) return;
+    let active = true;
+    const last = loadLastWorkspace();
+    if (!last.ids.length) {
+      queueMicrotask(() => {
+        if (!active) return;
+        markSessionStarted();
+        setSessionReady(true);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    mapConcurrent(last.ids, getArticle).then((results) => {
+      if (!active) return;
+      const loaded: Record<string, CollectedArticle> = {};
+      const statuses: Record<string, ArticleStatus> = {};
+      let failure: ApiError | null = null;
+      results.forEach((result, index) => {
+        const id = last.ids[index];
+        if (result.status === "fulfilled") {
+          loaded[id] = {
+            ...summarizeArticle(result.value),
+            collectionOrigin: last.origins[id] ?? "database",
+          };
+          statuses[id] = result.value.status;
+        } else if (asApiError(result.reason).status !== 404)
+          failure = asApiError(result.reason);
+      });
+      setCheckingPrevious(false);
+      // 확인하지 못하면 지난 목록을 지우지 않고 다시 시도할 수 있게 둔다.
+      if (failure) {
+        setError(failure);
+        setErrorContext("history");
+        return;
+      }
+      setError(null);
+      const offer = unfinishedWorkspace(last, statuses);
+      if (!offer.ids.length) {
+        markSessionStarted();
+        setSessionReady(true);
+        return;
+      }
+      setRecords((old) => ({ ...old, ...loaded }));
+      setRestoreOffer(offer);
+    });
+    return () => {
+      active = false;
+    };
+  }, [sessionReady, restoreTick]);
+
   useEffect(() => {
     let active = true;
     if (!workspace.ids.length) {
@@ -85,6 +184,23 @@ function MainPage() {
     };
   }, [workspace.ids, workspace.origins, restoreTick]);
 
+  function finishSessionStart() {
+    markSessionStarted();
+    setSessionReady(true);
+    setRestoreOffer(null);
+  }
+
+  function acceptRestore() {
+    if (!restoreOffer) return;
+    const offer = restoreOffer;
+    setWorkspace((old) => ({
+      ids: [...new Set([...offer.ids, ...old.ids])],
+      selectedIds: [...new Set([...offer.selectedIds, ...old.selectedIds])],
+      origins: { ...offer.origins, ...old.origins },
+    }));
+    finishSessionStart();
+  }
+
   const addToWorkspace = useCallback((values: CollectedArticle[]) => {
     if (!values.length) return;
     setRecords((old) => ({
@@ -107,6 +223,21 @@ function MainPage() {
         ),
       },
     }));
+  }, []);
+
+  // 기간 수집은 누적하지 않고 작업 목록을 그 기간의 기사로 교체한다.
+  const replaceWithPeriod = useCallback((values: CollectedArticle[]) => {
+    setRecords((old) => ({
+      ...old,
+      ...Object.fromEntries(values.map((article) => [article.id, article])),
+    }));
+    const next = replacedWorkspace(values);
+    if (hidePublishedRef.current)
+      next.selectedIds = values
+        .filter((article) => !isPublished(article))
+        .map((article) => article.id);
+    setWorkspace(next);
+    setHighlightedId(null);
   }, []);
 
   async function handleCollect(event: FormEvent<HTMLFormElement>) {
@@ -137,9 +268,12 @@ function MainPage() {
       addToWorkspace([article]);
       setHighlightedId(article.id);
       setNotice(
-        article.collectionOrigin === "database"
+        (article.collectionOrigin === "database"
           ? "이미 추출된 기사입니다. DB에 저장된 기사와 현재 작업 상태를 불러왔습니다."
-          : "새 기사를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다.",
+          : "새 기사를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다.") +
+          (hidePublished && isPublished(article)
+            ? " 게시 완료된 기사라 목록에서 숨겨져 있습니다."
+            : ""),
       );
     } catch (error) {
       setError(asApiError(error));
@@ -160,10 +294,19 @@ function MainPage() {
       }));
   }
 
-  const targets = selectedUrls.flatMap((sourceUrl) => {
-    const article = articles.find((article) => article.sourceUrl === sourceUrl);
-    return article ? [article] : [];
-  });
+  function toggleHidePublished() {
+    const next = !hidePublished;
+    setHidePublished(next);
+    // 숨길 때는 게시 완료 기사의 선택도 해제한다.
+    if (next)
+      setWorkspace((old) => ({
+        ...old,
+        selectedIds: old.selectedIds.filter(
+          (id) => !records[id] || !isPublished(records[id]),
+        ),
+      }));
+  }
+
   const refreshWorkspace = useCallback(
     () => setRestoreTick((value) => value + 1),
     [],
@@ -174,39 +317,55 @@ function MainPage() {
       <div className="workspace">
         <section className="panel" aria-labelledby="collection-heading">
           <div className="panel-heading">
-            <h2 id="collection-heading">기사 수집</h2>
-            <button onClick={() => setHistoryOpen(true)}>수집 이력</button>
+            <h2 id="collection-heading" className="section-heading">
+              <button
+                type="button"
+                className="section-toggle"
+                aria-expanded={collectionOpen}
+                aria-controls="collection-body"
+                onClick={() => setCollectionOpen((value) => !value)}
+              >
+                기사 수집
+                <span className="toggle-icon" aria-hidden="true">
+                  ▾
+                </span>
+              </button>
+              {!collectionOpen && (periodRunning || loading) && (
+                <span className="collecting-indicator">수집 중…</span>
+              )}
+            </h2>
+            {collectionOpen && (
+              <button onClick={() => setHistoryOpen(true)}>수집 이력</button>
+            )}
           </div>
-          <div className="mode-switch" role="group" aria-label="수집 방식">
-            <button
-              type="button"
-              aria-pressed={mode === "period"}
-              onClick={() => setMode("period")}
-            >
-              기간 선택
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "url"}
-              onClick={() => setMode("url")}
-            >
-              URL 입력
-            </button>
-          </div>
-          {mode === "url" ? (
-            <form onSubmit={handleCollect}>
-              <div hidden={mode !== "url"}>
-                <label htmlFor="article-url">개별 기사 URL</label>
-                <input
-                  id="article-url"
-                  type="url"
-                  value={url}
-                  onChange={(event) => setUrl(event.target.value)}
-                  placeholder="https://www.sogang.ac.kr/ko/detail/기사번호"
-                  disabled={loading}
-                  required={mode === "url"}
-                />
-              </div>
+          <div id="collection-body" hidden={!collectionOpen}>
+            <div className="mode-switch" role="group" aria-label="수집 방식">
+              <button
+                type="button"
+                aria-pressed={mode === "period"}
+                onClick={() => setMode("period")}
+              >
+                기간 선택
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === "url"}
+                onClick={() => setMode("url")}
+              >
+                URL 입력
+              </button>
+            </div>
+            <form ref={urlForm} onSubmit={handleCollect} hidden={mode !== "url"}>
+              <label htmlFor="article-url">개별 기사 URL</label>
+              <input
+                id="article-url"
+                type="url"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="https://www.sogang.ac.kr/ko/detail/기사번호"
+                disabled={loading}
+                required={mode === "url"}
+              />
               <button
                 className="collect-button"
                 type="submit"
@@ -215,26 +374,39 @@ function MainPage() {
                 {loading ? "기사 수집 중…" : "기사 가져오기"}
               </button>
             </form>
-          ) : (
-            <PeriodCollectionPanel onAdd={addToWorkspace} />
-          )}
-          <div className="feedback" role="status" aria-live="polite">
-            {loading ? "기사를 가져오고 있습니다. 잠시 기다려 주세요." : notice}
+            {/* 접거나 URL 입력으로 바꿔도 기간 수집 진행을 계속 확인하도록 항상 마운트한다. */}
+            <div hidden={mode !== "period"}>
+              <PeriodCollectionPanel
+                onCollected={replaceWithPeriod}
+                onRunningChange={setPeriodRunning}
+              />
+            </div>
+            <div className="feedback" role="status" aria-live="polite">
+              {loading
+                ? "기사를 가져오고 있습니다. 잠시 기다려 주세요."
+                : notice}
+            </div>
+            {error && errorContext === "collection" && (
+              <ErrorNotice
+                error={error}
+                context="collection"
+                onRetry={() => {
+                  if (!loading) urlForm.current?.requestSubmit();
+                }}
+              />
+            )}
           </div>
-          {error && (
+          {error && errorContext === "history" && (
             <ErrorNotice
               error={error}
-              context={errorContext}
-              onRetry={() => {
-                const form =
-                  document.querySelector<HTMLFormElement>(".panel form");
-                if (!loading) form?.requestSubmit();
-              }}
+              context="history"
               onRefresh={() => {
+                if (!sessionReady) setCheckingPrevious(true);
                 setRestoreTick((value) => value + 1);
               }}
             />
           )}
+          {checkingPrevious && <p role="status">이전 작업을 확인하는 중…</p>}
           {restoring && <p role="status">보관한 작업 목록을 불러오는 중…</p>}
           {storageFailed && (
             <p className="error" role="alert">
@@ -243,7 +415,7 @@ function MainPage() {
             </p>
           )}
           <CategoryTabs
-            articles={articles}
+            articles={shownArticles}
             value={category}
             onChange={setCategory}
           />
@@ -269,7 +441,7 @@ function MainPage() {
                 }))
               }
             >
-              현재 분류 전체 선택
+              전체 선택
             </button>
             <button
               type="button"
@@ -281,16 +453,12 @@ function MainPage() {
               전체 해제
             </button>
             <button
-              disabled={!targets.length}
-              onClick={() =>
-                setWorkspace((old) => ({
-                  ...old,
-                  ids: old.ids.filter((id) => !old.selectedIds.includes(id)),
-                  selectedIds: [],
-                }))
-              }
+              type="button"
+              aria-pressed={hidePublished}
+              disabled={!hidePublished && !publishedCount}
+              onClick={toggleHidePublished}
             >
-              선택 기사 목록에서 제외
+              {`${hidePublished ? "게시 완료 보이기" : "게시 완료 숨기기"} (${publishedCount})`}
             </button>
           </div>
         </section>
@@ -316,6 +484,13 @@ function MainPage() {
             setHistoryOpen(false);
             setNotice(`${values.length}건을 작업 목록에 추가했습니다.`);
           }}
+        />
+      )}
+      {restoreOffer && (
+        <RestoreDialog
+          count={restoreOffer.ids.length}
+          onAccept={acceptRestore}
+          onDecline={finishSessionStart}
         />
       )}
     </main>

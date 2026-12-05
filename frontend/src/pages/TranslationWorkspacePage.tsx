@@ -4,7 +4,6 @@ import type { LayoutContext } from "../components/Layout";
 import {
   approveArticle,
   getArticle,
-  getArticles,
   getTranslationConfiguration,
   publishArticle,
   saveReviewDraft,
@@ -51,6 +50,7 @@ import {
   mapConcurrent,
   readTranslationSelection,
   readTranslationSettings,
+  withLastTranslationSelection,
 } from "../utils/translationSelection";
 
 type Editor = {
@@ -79,11 +79,13 @@ const messageOf = (error: unknown) =>
 
 export default function TranslationWorkspacePage() {
   const [params] = useSearchParams();
-  const ids = useMemo(() => readTranslationSelection(params), [params]);
+  // 기사 지정 없이 열면(상단 메뉴) 이번 세션에서 마지막으로 번역 시작한 기사를 보여준다.
+  const source = useMemo(() => withLastTranslationSelection(params), [params]);
+  const ids = useMemo(() => readTranslationSelection(source), [source]);
   const autoStart = params.get("start") === "1";
   const selectionSettings = useMemo(
-    () => readTranslationSettings(params),
-    [params],
+    () => readTranslationSettings(source),
+    [source],
   );
   return (
     <TranslationWorkspace
@@ -193,23 +195,10 @@ function TranslationWorkspace({
     let active = true;
     async function load() {
       try {
-        const [configuration, targets] = await Promise.all([
+        const [configuration, results] = await Promise.all([
           getTranslationConfiguration().catch(() => null),
-          ids.length
-            ? Promise.resolve(ids)
-            : Promise.all([
-                getArticles("IN_REVIEW"),
-                getArticles("NEEDS_CONFIRMATION"),
-                getArticles("TRANSLATION_FAILED"),
-                getArticles("TRANSLATING"),
-              ]).then((groups) =>
-                groups
-                  .flat()
-                  .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-                  .map((article) => article.id),
-              ),
+          mapConcurrent(ids, getArticle),
         ]);
-        const results = await mapConcurrent(targets, getArticle);
         if (!active) return;
         const values = results.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : [],
