@@ -1,0 +1,91 @@
+/*
+ * Sogang UI Guidebook, pp. 14, 16–18.
+ * Screen RGB follows the swatches embedded in the supplied PDF.
+ * Pale surfaces and darker status text are derived for UI readability.
+ * Self-hosted WOFF2 subsets use system fallbacks for uncommon glyphs.
+ */
+@font-face {
+  font-family: Pretendard;
+  src: url('/fonts/PretendardVariable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sogang University';
+  src: url('../assets/fonts/SogangUniversity.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --sogang-cardinal: #b11116; /* PANTONE 1805 C, PDF swatch */
+  --sogang-cardinal-deep: #89191c; /* PANTONE 704 C, PDF swatch */
+  --sogang-gray-5: #b1b3b6;
+  --sogang-gray-4: #bcbec0;
+  --sogang-gray-9: #77787b;
+  --sogang-gray-11: #58595b;
+  --sogang-black: #231f20;
+  --sogang-orange: #e65925;
+  --sogang-green: #658b58;
+  --sogang-teal: #005d83;
+  --sogang-blue: #00558c;
+  --sogang-purple: #5c3277;
+  --brand: var(--sogang-cardinal);
+  --brand-dark: var(--sogang-cardinal-deep);
+  --brand-soft: #fbf1f1;
+  --brand-line: #e9c2c3;
+  --surface: #fff;
+  --canvas: #f6f6f5;
+  --surface-muted: #f1f1f0;
+  --text: var(--sogang-black);
+  --text-secondary: var(--sogang-gray-11);
+  --text-muted: #6e6e70;
+  --border: #dededc;
+  --border-subtle: #eaeae8;
+  --border-strong: #b1b3b6;
+  --success: #3f6234;
+  --success-bg: #f1f6ef;
+  --success-line: #c2d4ba;
+  --warning: #925022;
+  --warning-bg: #fff6ee;
+  --warning-line: #e8c8ad;
+  --info: var(--sogang-teal);
+  --info-bg: #edf5f8;
+  --danger: var(--brand-dark);
+  --danger-bg: var(--brand-soft);
+  --font-ui: Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --font-display: 'Sogang University', Pretendard, serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.875rem;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --control-height: 40px;
+  --shadow-dialog: 0 16px 48px #231f2024;
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: var(--canvas);
+  font-synthesis: none;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}

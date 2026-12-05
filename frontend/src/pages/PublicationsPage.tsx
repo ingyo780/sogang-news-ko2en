@@ -239,7 +239,7 @@ export default function PublicationsPage() {
   const allSelected =
     ready.length > 0 && ready.every((article) => selected.includes(article.id));
   return (
-    <main>
+    <main id="main-content" tabIndex={-1} className="publications-page">
       {notice && (
         <p className="success-notice" role="status">
           {notice}
