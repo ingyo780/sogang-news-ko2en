@@ -591,7 +591,10 @@ button.primary-button:disabled {
 .metadata-editor input, .metadata-editor select { width: 100%; min-width: 0; margin: 8px 0; }
 .metadata-editor .dialog-actions { flex-wrap: wrap; margin-top: 12px; }
 .automatic-publication { margin-top: 10px; }
+.target-hint { margin: 0 0 12px; font-size: 13px; }
+.blocked-reason { margin: 8px 0 0; font-size: 13px; }
 button.automatic-publish-button { width: 100%; color: #793f06; background: #fff5e7; border-color: #d9a568; white-space: normal; }
+button.automatic-publish-button:disabled { color: #717982; background: #eef0f2; border-color: #bbc2ca; }
 .automatic-publication-results { max-height: 280px; overflow: auto; margin-top: 12px; }
 .automatic-publication-results li { padding: 10px 0; border-bottom: 1px solid #e5e9ef; display: flex; flex-wrap: wrap; gap: 8px; }
 .automatic-publication-results strong { width: 100%; }
@@ -1312,7 +1315,7 @@ button.target-toggle:hover:not(:disabled) {
 .target-toggle[aria-expanded="true"] .toggle-icon {
   transform: rotate(180deg);
 }
-.target-toggle + .target-list {
+.target-toggle ~ .target-list {
   margin-top: 8px;
   background: #fff;
 }
