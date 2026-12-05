@@ -1,0 +1,4 @@
+# 컨테이너 안에서 실행되는 스크립트·설정은 Windows에서도 LF 줄바꿈을 유지합니다.
+*.sh text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf

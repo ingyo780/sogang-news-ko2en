@@ -51,4 +51,35 @@ describe('WordPress publishing configuration', () => {
       }).WP_BASE_URL,
     ).toBe('https://example.com');
   });
+  it('allows HTTP only for the named internal Docker service host', () => {
+    expect(
+      validateEnvironment({
+        ...environment,
+        WP_BASE_URL: 'http://wordpress',
+        WP_HTTP_ALLOWED_HOST: 'wordpress',
+      }).WP_BASE_URL,
+    ).toBe('http://wordpress');
+    expect(() =>
+      validateEnvironment({
+        ...environment,
+        WP_BASE_URL: 'http://wordpress',
+      }),
+    ).toThrow('loopback');
+    expect(() =>
+      validateEnvironment({
+        ...environment,
+        WP_BASE_URL: 'http://other',
+        WP_HTTP_ALLOWED_HOST: 'wordpress',
+      }),
+    ).toThrow('loopback');
+  });
+  it('rejects public host names as the internal HTTP exception', () => {
+    expect(() =>
+      validateEnvironment({
+        ...environment,
+        WP_BASE_URL: 'http://example.com',
+        WP_HTTP_ALLOWED_HOST: 'example.com',
+      }),
+    ).toThrow('single-label');
+  });
 });

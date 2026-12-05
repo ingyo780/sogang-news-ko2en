@@ -1,0 +1,12 @@
+# 저장소 루트를 빌드 컨텍스트로 쓰는 이미지(frontend)용
+.git
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env.example
+backend/storage
+backend/work
+backend/src/generated

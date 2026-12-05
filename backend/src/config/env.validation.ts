@@ -93,6 +93,23 @@ export function validateEnvironment(config: Record<string, unknown>) {
     );
   }
 
+  // Docker Compose reaches the bundled WordPress by its service name (for
+  // example http://wordpress). Only a single-label name, which cannot be a
+  // public internet host, may be allowed over HTTP in addition to loopback.
+  const wpHttpAllowedHost = readString(config, 'WP_HTTP_ALLOWED_HOST')
+    .trim()
+    .toLowerCase();
+  if (
+    wpHttpAllowedHost &&
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(wpHttpAllowedHost)
+  ) {
+    throw new Error(
+      'WP_HTTP_ALLOWED_HOST must be a single-label internal host name such as wordpress.',
+    );
+  }
+  const wpHttpHosts = ['localhost', '127.0.0.1', '[::1]'];
+  if (wpHttpAllowedHost) wpHttpHosts.push(wpHttpAllowedHost);
+
   const wpBaseUrl = readString(config, 'WP_BASE_URL', 'http://localhost:8080');
   try {
     const parsed = new URL(wpBaseUrl);
@@ -101,13 +118,13 @@ export function validateEnvironment(config: Record<string, unknown>) {
       parsed.origin !== wpBaseUrl ||
       (publishingEnabled &&
         parsed.protocol === 'http:' &&
-        !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))
+        !wpHttpHosts.includes(parsed.hostname))
     ) {
       throw new Error();
     }
   } catch {
     throw new Error(
-      'WP_BASE_URL must be an HTTP(S) origin without a path or trailing slash. Publishing over HTTP is only supported on loopback hosts.',
+      'WP_BASE_URL must be an HTTP(S) origin without a path or trailing slash. Publishing over HTTP is only supported on loopback hosts or WP_HTTP_ALLOWED_HOST.',
     );
   }
 
@@ -163,6 +180,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     STORAGE_ROOT: storageRoot,
     PUBLIC_BASE_URL: publicBaseUrl,
     WP_BASE_URL: wpBaseUrl,
+    WP_HTTP_ALLOWED_HOST: wpHttpAllowedHost,
     WP_USERNAME: wpUsername,
     WP_APP_PASSWORD: wpAppPassword,
     OPENAI_API_KEY: openaiApiKey,

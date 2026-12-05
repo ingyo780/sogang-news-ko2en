@@ -4,6 +4,8 @@
 
 ## 테마 실행
 
+> 저장소 루트에서 `docker compose up -d --build`로 전체를 실행하면 아래 설치·`setup.php`·앱 비밀번호 발급을 `wordpress-setup` 컨테이너(`scripts/docker-setup.sh`)가 자동으로 처리합니다. 이 절의 수동 절차는 개발 환경용입니다.
+
 저장소 루트 `.env`의 `WP_DB_*` 설정을 준비하고 Docker Desktop을 실행합니다. 처음에는 `.env.example`을 복사해 로컬 값으로 설정하세요. 기존 `.env`는 유지합니다.
 
 ```powershell

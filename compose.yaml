@@ -1,5 +1,19 @@
 name: sogang-news-ko2en
 
+# 담당자 실행: 저장소 루트에서 `docker compose up -d --build`
+#   → 화면 http://localhost:5173 , 시험용 홈페이지 http://localhost:8080
+# 개발자 실행: `docker compose up -d db wordpress`로 DB·홈페이지만 띄우고
+#   backend·frontend는 각 폴더에서 npm run start:dev / npm run dev
+
+x-wordpress-env: &wordpress-env
+  WORDPRESS_DB_HOST: wordpress-db
+  WORDPRESS_DB_NAME: ${WP_DB_NAME:?WP_DB_NAME is required}
+  WORDPRESS_DB_USER: ${WP_DB_USER:?WP_DB_USER is required}
+  WORDPRESS_DB_PASSWORD: ${WP_DB_PASSWORD:?WP_DB_PASSWORD is required}
+  # 로컬(http)에서도 앱 비밀번호(REST API 인증)를 쓸 수 있게 함
+  WORDPRESS_CONFIG_EXTRA: |
+    define('WP_ENVIRONMENT_TYPE', 'local');
+
 services:
   db:
     image: postgres:17
@@ -31,10 +45,12 @@ services:
     restart: unless-stopped
 
     environment:
-      MARIADB_DATABASE: ${WP_DB_NAME:?WP_DB_NAME is required}
-      MARIADB_USER: ${WP_DB_USER:?WP_DB_USER is required}
-      MARIADB_PASSWORD: ${WP_DB_PASSWORD:?WP_DB_PASSWORD is required}
-      MARIADB_ROOT_PASSWORD: ${WP_DB_ROOT_PASSWORD:?WP_DB_ROOT_PASSWORD is required}
+      MARIADB_DATABASE: ${WP_DB_NAME}
+      MARIADB_USER: ${WP_DB_USER}
+      MARIADB_PASSWORD: ${WP_DB_PASSWORD}
+      # root 비밀번호는 처음 만들 때 무작위로 정해지고 이 컨테이너의 첫 로그에 한 번 표시됩니다.
+      # 평소 운영에는 필요 없습니다(WordPress는 WP_DB_USER로 접속).
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
 
     volumes:
       - wordpress_db_data:/var/lib/mysql
@@ -54,14 +70,7 @@ services:
       wordpress-db:
         condition: service_healthy
 
-    environment:
-      WORDPRESS_DB_HOST: wordpress-db
-      WORDPRESS_DB_NAME: ${WP_DB_NAME}
-      WORDPRESS_DB_USER: ${WP_DB_USER}
-      WORDPRESS_DB_PASSWORD: ${WP_DB_PASSWORD}
-      # 로컬(http)에서도 앱 비밀번호(REST API 인증)를 쓸 수 있게 함
-      WORDPRESS_CONFIG_EXTRA: |
-        define('WP_ENVIRONMENT_TYPE', 'local');
+    environment: *wordpress-env
 
     ports:
       - "127.0.0.1:${WP_PORT:-8080}:80"
@@ -71,7 +80,95 @@ services:
       - ./wordpress/theme:/var/www/html/wp-content/themes/sogang-newsroom:ro
       - ./wordpress/scripts:/opt/sogang:ro
 
+  # WordPress 최초 설치·테마 적용·게시용 앱 비밀번호 발급 (한 번 실행 후 종료)
+  wordpress-setup:
+    image: wordpress:cli
+    user: root
+    restart: "no"
+
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+      wordpress:
+        condition: service_started
+
+    environment:
+      <<: *wordpress-env
+      WP_SITE_URL: http://localhost:${WP_PORT:-8080}
+      WP_ADMIN_USER: ${WP_ADMIN_USER:?WP_ADMIN_USER is required}
+      WP_ADMIN_PASSWORD: ${WP_ADMIN_PASSWORD:?WP_ADMIN_PASSWORD is required}
+      WP_ADMIN_EMAIL: ${WP_ADMIN_EMAIL:?WP_ADMIN_EMAIL is required}
+
+    # Windows에서 CRLF로 저장돼도 실행되도록 줄바꿈을 정리해 실행합니다.
+    entrypoint: ["sh", "-c", "tr -d '\\r' < /opt/sogang/docker-setup.sh | sh"]
+
+    volumes:
+      - wordpress_data:/var/www/html
+      - ./wordpress/theme:/var/www/html/wp-content/themes/sogang-newsroom:ro
+      - ./wordpress/scripts:/opt/sogang:ro
+      - wordpress_secrets:/run/sogang-secrets
+
+  # ── 서비스 본체 ──
+  backend:
+    build: ./backend
+    restart: unless-stopped
+
+    depends_on:
+      db:
+        condition: service_healthy
+      wordpress-setup:
+        condition: service_completed_successfully
+
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      # 비밀번호에 특수문자가 있으면 주소가 깨지므로 POSTGRES_PASSWORD는 영문·숫자만 사용합니다.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      FRONTEND_ORIGIN: http://localhost:${APP_PORT:-5173}
+      PUBLIC_BASE_URL: http://localhost:${APP_PORT:-5173}
+      STORAGE_ROOT: storage
+      PUBLISHING_ENABLED: "true"
+      WP_BASE_URL: http://wordpress
+      WP_HTTP_ALLOWED_HOST: wordpress
+      WP_USERNAME: ${WP_ADMIN_USER}
+      WP_APP_PASSWORD_FILE: /run/sogang-secrets/wp-app-password
+      # 비워 두면 backend/storage/.secrets/translation.key를 자동으로 만들어 사용합니다.
+      TRANSLATION_ENCRYPTION_KEY: ${TRANSLATION_ENCRYPTION_KEY:-}
+      ADMIN_INITIAL_ID: ${ADMIN_INITIAL_ID:-sogang_admin}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-1234567890}
+
+    volumes:
+      # 수집 이미지·원문 기록·암호화 키. DB와 함께 백업합니다.
+      - ./backend/storage:/app/storage
+      - wordpress_secrets:/run/sogang-secrets:ro
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:${APP_PORT:-5173}:80"
+
 volumes:
   postgres_data:
   wordpress_db_data:
   wordpress_data:
+  wordpress_secrets:
