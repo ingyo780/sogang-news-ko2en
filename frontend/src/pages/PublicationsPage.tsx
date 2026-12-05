@@ -57,6 +57,7 @@ export default function PublicationsPage() {
   function changeTab(next: Tab) {
     setTab(next);
     setCategory("ALL");
+    setSelected([]);
   }
   function toggleSelected(id: string) {
     setSelected((current) =>
@@ -95,7 +96,11 @@ export default function PublicationsPage() {
         setSelected((current) =>
           current.filter((id) =>
             rows.some(
-              (article) => article.id === id && article.status === "APPROVED",
+              (article) =>
+                article.id === id &&
+                ["APPROVED", "UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(
+                  article.status,
+                ),
             ),
           ),
         );
@@ -115,18 +120,15 @@ export default function PublicationsPage() {
   }, [refresh]);
 
   async function publishSelected() {
-    if (running.current || !selected.length) return;
+    const targets = selectedArticles.filter(
+      (article) => article.status !== "UPLOAD_UNKNOWN",
+    );
+    if (running.current || !targets.length) return;
     if (
       !confirmPublish(
-        selected.map(
-          (id) => articles.find((article) => article.id === id)?.titleKo ?? id,
-        ),
-        selected.map(
-          (id) =>
-            categoryLabels[
-              articles.find((article) => article.id === id)?.category ??
-                "UNKNOWN"
-            ],
+        targets.map((article) => article.titleKo),
+        targets.map(
+          (article) => categoryLabels[article.category ?? "UNKNOWN"],
         ),
       )
     )
@@ -136,28 +138,70 @@ export default function PublicationsPage() {
     setActionErrors([]);
     setError("");
     let succeeded = 0;
+    const accepted = new Set<string>();
     const failures: { id: string; title: string; error: ApiError }[] = [];
-    for (const id of selected) {
+    for (const article of targets) {
       try {
-        await publishArticle(id);
+        await publishArticle(article.id);
         succeeded++;
+        accepted.add(article.id);
       } catch (error) {
         failures.push({
-          id,
-          title: articles.find((article) => article.id === id)?.titleKo ?? id,
+          id: article.id,
+          title: article.titleKo,
           error: asApiError(error),
         });
       }
     }
     setNotice(
-      `게시 요청 ${succeeded}건 접수${failures.length ? `, 실패 ${failures.length}건` : ""}. 게시 중·게시 완료 탭에서 결과를 확인할 수 있습니다.`,
+      `${tab === "failed" ? "재게시" : "게시"} 요청 ${succeeded}건 접수${failures.length ? `, 실패 ${failures.length}건` : ""}. 게시 중·게시 완료 탭에서 결과를 확인할 수 있습니다.`,
     );
     setActionErrors(failures);
-    setSelected(failures.map((failure) => failure.id));
+    setSelected((current) => current.filter((id) => !accepted.has(id)));
     setRefresh((value) => value + 1);
-    if (succeeded && !failures.length) changeTab("publishing");
+    if (
+      succeeded &&
+      !failures.length &&
+      selectedArticles.every((article) => accepted.has(article.id))
+    )
+      changeTab("publishing");
     running.current = false;
     setBusy(false);
+  }
+  async function checkSelected() {
+    const targets = selectedArticles.filter(
+      (article) => article.status === "UPLOAD_UNKNOWN",
+    );
+    if (running.current || !targets.length) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setActionErrors([]);
+    const failures: { id: string; title: string; error: ApiError }[] = [];
+    let checked = 0;
+    try {
+      for (const article of targets) {
+        try {
+          const job = await getPublication(article.id);
+          if (job.state === "UNKNOWN") await reconcilePublication(article.id);
+          checked++;
+        } catch (cause) {
+          failures.push({
+            id: article.id,
+            title: article.titleKo,
+            error: asApiError(cause),
+          });
+        }
+      }
+      setNotice(
+        `게시 결과 ${checked}건 조회${failures.length ? `, 조회 실패 ${failures.length}건` : ""}. 목록에서 최신 상태를 확인해 주세요.`,
+      );
+      setActionErrors(failures);
+    } finally {
+      setRefresh((value) => value + 1);
+      running.current = false;
+      setBusy(false);
+    }
   }
   async function retry(article: ArticleSummary) {
     if (running.current) return;
@@ -232,12 +276,19 @@ export default function PublicationsPage() {
     tabs.find((item) => item.id === tab)!.statuses.includes(article.status),
   );
   const rows = filterCategory(stageArticles, category);
-  const ready = filterCategory(
-    articles.filter((article) => article.status === "APPROVED"),
-    category,
+  const selectableRows = rows.filter((article) =>
+    ["APPROVED", "UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(article.status),
   );
+  const selectedArticles = selectableRows.filter((article) =>
+    selected.includes(article.id),
+  );
+  const publishCount = selectedArticles.filter(
+    (article) => article.status !== "UPLOAD_UNKNOWN",
+  ).length;
+  const checkCount = selectedArticles.length - publishCount;
   const allSelected =
-    ready.length > 0 && ready.every((article) => selected.includes(article.id));
+    selectableRows.length > 0 &&
+    selectableRows.every((article) => selected.includes(article.id));
   return (
     <main id="main-content" tabIndex={-1} className="publications-page">
       {notice && (
@@ -275,6 +326,7 @@ export default function PublicationsPage() {
           <button
             key={item.id}
             aria-pressed={tab === item.id}
+            disabled={busy}
             onClick={() => changeTab(item.id)}
           >
             {`${item.label} (${
@@ -294,25 +346,39 @@ export default function PublicationsPage() {
           setSelected([]);
         }}
       />
-      {tab === "ready" && (
+      {(tab === "ready" || tab === "failed") && (
         <div className="selection-toolbar">
           {/* 모두 선택돼 있으면 '전체 해제', 아니면 '전체 선택' */}
           <button
             type="button"
-            disabled={busy || loading || !ready.length}
+            disabled={busy || loading || !selectableRows.length}
             onClick={() =>
-              setSelected(allSelected ? [] : ready.map((article) => article.id))
+              setSelected(
+                allSelected ? [] : selectableRows.map((article) => article.id),
+              )
             }
           >
             {allSelected ? "전체 해제" : "전체 선택"}
           </button>
           <button
             className="primary-button"
-            disabled={busy || !selected.length || loading}
+            disabled={busy || !publishCount || loading}
             onClick={publishSelected}
           >
-            {busy ? "게시 요청 중…" : `선택 기사 게시 (${selected.length}건)`}
+            {busy
+              ? "요청 처리 중…"
+              : tab === "failed"
+                ? `선택 기사 다시 게시하기 (${publishCount}건)`
+                : `선택 기사 게시 (${publishCount}건)`}
           </button>
+          {tab === "failed" && (
+            <button
+              disabled={busy || loading || !checkCount}
+              onClick={checkSelected}
+            >
+              선택 기사 게시 결과 확인 ({checkCount}건)
+            </button>
+          )}
         </div>
       )}
       {loading && <p role="status">목록을 불러오는 중…</p>}
@@ -324,12 +390,13 @@ export default function PublicationsPage() {
       <ul className="workflow-list">
         {rows.map((article) => {
           const job = jobs[article.id];
-          // 승인 완료 기사는 박스 전체를 눌러 선택한다 (제목 링크·버튼은 제외).
-          const selectable = article.status === "APPROVED" && !busy && !loading;
-          const isSelected = selected.includes(article.id);
+          // 승인 완료와 실패·확인 필요 기사는 카드 전체를 눌러 선택한다.
           const failedStatus = ["UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(
             article.status,
           );
+          const canSelect = article.status === "APPROVED" || failedStatus;
+          const selectable = canSelect && !busy && !loading;
+          const isSelected = selected.includes(article.id);
           const published = article.status === "PUBLISHED";
           return (
             <li
@@ -340,11 +407,11 @@ export default function PublicationsPage() {
                   toggleSelected(article.id);
               }}
             >
-              {article.status === "APPROVED" && (
+              {canSelect && (
                 <input
                   className="visually-hidden"
                   type="checkbox"
-                  aria-label={`${article.titleKo} 게시 선택`}
+                  aria-label={`${article.titleKo} ${article.status === "UPLOAD_UNKNOWN" ? "게시 결과 확인" : failedStatus ? "다시 게시" : "게시"} 선택`}
                   checked={isSelected}
                   disabled={busy || loading}
                   onChange={() => toggleSelected(article.id)}
@@ -438,7 +505,7 @@ export default function PublicationsPage() {
                     <button disabled={busy} onClick={() => retry(article)}>
                       {article.status === "UPLOAD_UNKNOWN"
                         ? "게시 결과 확인"
-                        : "게시 재시도"}
+                        : "다시 게시하기"}
                     </button>
                   )}
                 </div>
