@@ -1,6 +1,7 @@
 import {
   buildTranslationReview,
   readArticleReview,
+  reviewIssueDisplayReason,
 } from './review-metadata.js';
 import {
   storeReviewMetadata,
@@ -33,6 +34,63 @@ function result(): TranslatedItem[] {
 }
 
 describe('article-wide review metadata', () => {
+  it.each([
+    [
+      'person',
+      '최민근',
+      '최민근 교수가 발표했다.',
+      '본인이 사용하는 영문 표기를 확인해야 합니다.',
+      '이름에 대한 영문 번역을 확인해 주세요.',
+    ],
+    [
+      'organization',
+      '미디어커뮤니케이션학과',
+      '본교 일반대학원 미디어커뮤니케이션학과 연구팀',
+      '공식 영문 명칭은 원문에서 확인되지 않는다.',
+      '직제기구표에서 찾아볼 수 없습니다.',
+    ],
+    [
+      'organization',
+      '한국언론정보학회',
+      '한국언론정보학회가 시상했다.',
+      '공식 영문 명칭은 원문에서 확인되지 않는다.',
+      '공식 영문 명칭은 원문에서 확인되지 않는다.',
+    ],
+    [
+      'organization',
+      '발전홍보팀',
+      '본교 발전홍보팀이 안내했다.',
+      '공식 영문 명칭은 원문에서 확인되지 않는다.',
+      '공식 영문 명칭은 원문에서 확인되지 않는다.',
+    ],
+  ] as const)(
+    'describes %s %s using the relevant reference',
+    (kind, source, ko, reason, expected) => {
+      const issue: ReviewIssue = {
+        id: 'issue',
+        key: 'text:body',
+        category: 'name',
+        source,
+        reason,
+        resolved: false,
+      };
+      const entity: ReviewEntity = {
+        id: 'entity',
+        identity: 'entity',
+        kind,
+        source,
+        canonicalEn: null,
+        confirmed: false,
+        occurrences: [],
+      };
+      expect(
+        reviewIssueDisplayReason(issue, entity, [
+          { key: issue.key, ko, en: '' },
+        ]),
+      ).toBe(expected);
+    },
+  );
+
   it('repairs spaced G-LAMP names while excluding a council award from campus name edits', () => {
     const segments = [
       {

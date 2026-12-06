@@ -2,7 +2,7 @@ import type { ReviewEntity, ReviewIssue } from "../types";
 import { fromControl } from "../utils/clickTarget";
 
 const categories = {
-  name: "명칭·표기",
+  name: "명칭",
   number: "숫자·날짜·단위",
   meaning: "의미 누락·추가",
   ambiguity: "원문 모호성",
@@ -35,6 +35,11 @@ export default function ReviewIssueCard({
       ].join(" / ")
     : issue.translation;
   const target = `${labelFor(issue.key)} 위치로 이동`;
+  const category = issue.category ?? "ambiguity";
+  const source = issue.source ?? entity?.source;
+  const title = source
+    ? `${categories[category]}${category === "name" ? ": " : " · "}${source}`
+    : categories[category];
   return (
     <li
       className={`review-card${done ? " is-resolved" : ""}`}
@@ -47,11 +52,10 @@ export default function ReviewIssueCard({
       <button
         type="button"
         className="review-card-title"
-        aria-label={`${categories[issue.category ?? "ambiguity"]}${issue.source ? ` ${issue.source}` : ""}, ${target}`}
+        aria-label={`${title}, ${target}`}
         onClick={() => onJump(issue.key)}
       >
-        {categories[issue.category ?? "ambiguity"]}
-        {issue.source ? ` · ${issue.source}` : ""}
+        {title}
       </button>
       {spellings && (
         <p>

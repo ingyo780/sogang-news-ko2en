@@ -1,5 +1,9 @@
 import type { ReviewEntity } from '../articles/article.types.js';
-import { applyEntityChanges, nameSpans } from '../review/entity-operations.js';
+import {
+  applyEntityChanges,
+  matchingOrgUnitMentions,
+  nameSpans,
+} from '../review/entity-operations.js';
 import { buildTranslationReview } from '../review/review-metadata.js';
 import type {
   GlossaryEntry,
@@ -11,8 +15,76 @@ import {
   academicOrganization,
   officialOrganization,
 } from './organization-names.js';
+import { ORG_UNITS } from './org-units.js';
 
 const keyOf = (id: string) => (id.startsWith('image:') ? id : `text:${id}`);
+type NameSpan = ReturnType<typeof nameSpans>[number];
+const overlaps = (a: NameSpan, b: NameSpan) =>
+  a.start < b.end && b.start < a.end;
+
+// Exact glossary spellings do not need an entity record from the model.
+function restoreOfficialMentions(
+  items: TranslatedItem[],
+  sourceById: ReadonlyMap<string, string>,
+  glossary: GlossaryEntry[],
+) {
+  const keys = new Map<string, string>();
+  for (const item of items)
+    for (const entity of item.entities ?? [])
+      if (entity.canonicalSource)
+        keys.set(entity.canonicalSource, entity.entityKey);
+
+  const names = new Map(glossary.map(({ ko, en }) => [ko, en]));
+  for (const item of items) {
+    const textKo = sourceById.get(item.id) ?? '';
+    const matched = matchingOrgUnitMentions(textKo, ORG_UNITS);
+    const entities = (item.entities ??= []);
+    for (const unit of new Set(matched.map((match) => match.unit))) {
+      const translation = names.get(unit.ko);
+      if (!translation) continue;
+      const sources = matched.filter((match) => match.unit === unit);
+      const spans = nameSpans(item.textEn, translation);
+      const linked = entities.flatMap((entity) => {
+        const span = nameSpans(item.textEn, entity.translation)[
+          entity.occurrence
+        ];
+        return span ? [{ entity, span }] : [];
+      });
+      const variants = linked.filter(
+        ({ entity, span }) =>
+          entity.canonicalSource === unit.ko &&
+          !spans.some((name) => overlaps(span, name)),
+      );
+      // Do not infer partial, overlapping or shared names. The normal review
+      // checks handle missing names, and explicit model records handle aliases.
+      if (
+        spans.length + variants.length !== sources.length ||
+        matched.some(
+          ({ unit: other }) =>
+            other !== unit &&
+            nameSpans(names.get(other.ko) ?? other.en, translation).length > 0,
+        )
+      )
+        continue;
+      for (const [occurrence, span] of spans.entries()) {
+        if (linked.some((other) => overlaps(span, other.span))) continue;
+        entities.push({
+          entityKey: keys.get(unit.ko) ?? `official:${unit.ko}`,
+          kind: 'organization',
+          source: textKo.slice(
+            sources[occurrence].start,
+            sources[occurrence].end,
+          ),
+          canonicalSource: unit.ko,
+          translation,
+          occurrence,
+          role: 'name',
+          reason: '',
+        });
+      }
+    }
+  }
+}
 
 // Normalize only linked name spans. Sentence text, possessives, honorifics and
 // intentional aliases remain outside the replacement range.
@@ -37,6 +109,12 @@ export function consistentTranslationNames(
         continue;
       }
       mention.canonicalSource = unit.ko;
+      if (
+        glossary.some(
+          (entry) => entry.ko === unit.ko && entry.en === mention.translation,
+        )
+      )
+        mention.role = 'name';
       if (!academicOrganization(unit) || mention.role !== 'name') continue;
       const span = nameSpans(item.textEn, mention.translation)[
         mention.occurrence
@@ -92,6 +170,7 @@ export function consistentTranslationNames(
       mention.occurrence = occurrence;
     }
   }
+  restoreOfficialMentions(prepared, sourceById, glossary);
   const segments = prepared.map((item) => ({
     key: keyOf(item.id),
     ko: sourceById.get(item.id) ?? '',

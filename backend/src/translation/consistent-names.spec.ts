@@ -275,6 +275,82 @@ describe('consistent article-wide translated names', () => {
       'The Department of Computer Science and Engineering announced.',
     );
   });
+  it('keeps a reported English alias when the omitted full name is already in the translation', () => {
+    const sources = [
+      { id: 'body', textKo: '본교 컴퓨터공학과 학생들이 컴공 동문을 만났다.' },
+      { id: 'image:caption', textKo: '본교 컴공 학생과 동문' },
+    ];
+    const textEn = 'Computer Science and Engineering students met CSE alumni.';
+    const glossary = organizationGlossary(sources.map((item) => item.textKo));
+    const result = consistentTranslationNames(
+      [
+        {
+          id: 'body',
+          textEn,
+          issues: [],
+          entities: [
+            mention('CSE', {
+              entityKey: 'e1',
+              kind: 'organization',
+              source: '컴공',
+              role: 'alias',
+              reason: '',
+            }),
+          ],
+        },
+        {
+          id: 'image:caption',
+          textEn: 'Computer Science and Engineering students and alumni',
+          issues: [],
+          entities: [],
+        },
+      ],
+      sources,
+      glossary,
+      [],
+    );
+    expect(result[0].textEn).toBe(textEn);
+    expect(result.flatMap((item) => item.entities)).toMatchObject([
+      {
+        entityKey: 'e1',
+        translation: 'Computer Science and Engineering',
+        role: 'name',
+      },
+      { entityKey: 'e1', translation: 'CSE', role: 'alias' },
+      {
+        entityKey: 'e1',
+        translation: 'Computer Science and Engineering',
+        role: 'name',
+      },
+    ]);
+  });
+
+  it('does not attach a repeat when an English subject word could be the department', () => {
+    const sources = [
+      { id: 'title', textKo: '화학과 교수 소식' },
+      { id: 'body', textKo: '화학과 교수는 화학 정보를 조사했다.' },
+    ];
+    const result = consistentTranslationNames(
+      [
+        {
+          id: 'title',
+          textEn: 'News from the Department of Chemistry',
+          issues: [],
+        },
+        {
+          id: 'body',
+          textEn: 'Chemistry information was studied by a Chemistry professor.',
+          issues: [],
+        },
+      ],
+      sources,
+      organizationGlossary(sources.map((item) => item.textKo)),
+      [],
+    );
+    expect(result[0].entities).toHaveLength(1);
+    expect(result[1].entities).toEqual([]);
+  });
+
   it('expands only the first English acronym when a known Korean department has no full English occurrence', () => {
     const result = consistentTranslationNames(
       [

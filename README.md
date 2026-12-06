@@ -4,31 +4,19 @@
 
 ## 실행 방법 (담당자용)
 
-준비물은 **Docker Desktop**(Windows·Mac) 또는 **Docker Engine**(Linux) 하나입니다. Node.js 등은 설치하지 않아도 됩니다.
+준비물은 **Docker Desktop**(Windows·Mac) 또는 **Docker Engine**(Linux) 하나입니다.
+https://docs.docker.com/desktop/setup/install/windows-install/
+해당 링크에서 추천 사항대로 다운로드 받으면 됩니다.
 
-### 1. 소스코드 받기
+만약 wsl 설치 관련 문구가 뜨는 경우 windows + R 키를 눌러 powershell에서 요구하는 명령어 및 재시작을 진행하면 됩니다.
 
-```powershell
-git clone https://github.com/ingyo780/sogang-news-ko2en.git
-cd sogang-news-ko2en
-```
+다운로드 이후 docker 로그인 필요 없이 사용 가능합니다.
 
-Git이 없다면 GitHub에서 **Code → Download ZIP**으로 받아 압축을 풀어도 됩니다.
-
-### 2. 설정 파일 만들기
-
-`.env.example`을 복사해 같은 폴더에 `.env`로 저장하고, `replace_with_...`로 표시된 비밀번호를 바꿉니다. 비밀번호는 영문·숫자만 사용하세요.
-
-```powershell
-copy .env.example .env
-notepad .env
-```
-
-### 3. 실행
+### 실행
 
 Docker Desktop을 켠 뒤 실행합니다. 처음에는 이미지를 내려받고 빌드하느라 몇 분 걸립니다.
 
-```powershell
+```powershell 에서하단 명령어 입력
 docker compose up -d --build
 ```
 
@@ -46,6 +34,8 @@ docker compose up -d --build
 
 1. 화면 우측 상단 관리자 아이디 → **계정 설정**에서 비밀번호를 바꿉니다.
 2. **기사 수집** 화면 오른쪽 '번역 API 설정'에서 GPT·Gemini·Claude 중 하나의 API 키를 연결합니다.
+
+이후에 컴퓨터 재시작 이후에는 docker desktop 실행 후 위 주소에 접속하면 됩니다.
 
 ### 자주 쓰는 명령
 
@@ -65,16 +55,6 @@ docker compose up -d --build
 
 - **DB**: 위 백업 명령으로 저장합니다.
 - **`backend/storage` 폴더**: 수집한 이미지·원문 기록과 API 키 암호화 키(`.secrets/translation.key`)가 들어 있습니다. 이 키를 잃으면 저장된 API 키를 다시 연결해야 합니다.
-
-### 문제가 생겼을 때
-
-| 증상 | 확인할 것 |
-| --- | --- |
-| `... is required` 오류 | `.env` 파일이 없거나 해당 항목이 비어 있습니다. |
-| 화면이 열리지 않음 | `docker compose ps`에서 `backend`가 `healthy`인지, `docker compose logs backend`에 오류가 있는지 확인합니다. |
-| `wordpress-setup`이 실패함 | 이미 설치된 WordPress라면 `.env`의 `WP_ADMIN_USER`가 기존 관리자 아이디와 같은지 확인합니다. |
-| 포트 사용 중 오류 | `.env`의 `APP_PORT`·`WP_PORT`·`POSTGRES_PORT`를 비어 있는 번호로 바꿉니다. |
-| 로그인이 안 됨 | 주소를 `127.0.0.1`이 아닌 `localhost`로 열었는지 확인합니다. |
 
 화면 사용법과 오류 메시지별 대처는 서비스 소개자료의 담당자용 운영 매뉴얼을 참고하세요.
 

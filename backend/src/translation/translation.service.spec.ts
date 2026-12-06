@@ -7,7 +7,10 @@ import type { ArticlesService } from '../articles/articles.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { LlmClient } from './llm.client.js';
 import { TranslationService } from './translation.service.js';
-import { toReviewIssues } from '../articles/validation/review-issues.validator.js';
+import {
+  toReviewEntities,
+  toReviewIssues,
+} from '../articles/validation/review-issues.validator.js';
 
 function setup() {
   const article: ArticleResponse = {
@@ -346,7 +349,7 @@ describe('article translation lifecycle', () => {
       },
     ]);
   });
-  it('does not flag a shorter unit name found inside a longer one', async () => {
+  it('restores an omitted official entity without flagging a shorter unit inside it', async () => {
     const { service, article, prisma, llm } = setup();
     article.contentBlocks = [
       {
@@ -365,10 +368,23 @@ describe('article translation lifecycle', () => {
       },
     ]);
     await service.translateArticle(article.id);
-    expect(prisma.article.updateMany.mock.calls[1][0].data).toMatchObject({
-      reviewIssues: [],
-      status: 'IN_REVIEW', // 확인 필요가 없으면 바로 검증 대기
-    });
+    const saved = prisma.article.updateMany.mock.calls[1][0].data;
+    expect(saved.status).toBe('IN_REVIEW');
+    expect(toReviewIssues(saved.reviewIssues)).toEqual([]);
+    expect(toReviewEntities(saved.reviewIssues)).toMatchObject([
+      {
+        source: '미디어커뮤니케이션대학원',
+        confirmed: true,
+        canonicalEn: 'Graduate School of Media & Communication',
+        occurrences: [
+          {
+            key: 'text:body',
+            role: 'name',
+            text: 'Graduate School of Media & Communication',
+          },
+        ],
+      },
+    ]);
   });
   it.each([false, true])(
     'checks departments separately from research subject words (missing department: %s)',

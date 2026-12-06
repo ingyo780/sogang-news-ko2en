@@ -49,3 +49,9 @@ export class ListCollectionItemsDto {
   after?: string;
   @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 50;
 }
+
+export class RetryCollectionBatchDto {
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsBoolean()
+  textOnly?: boolean;
+}

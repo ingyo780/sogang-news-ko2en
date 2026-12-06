@@ -21,10 +21,34 @@ import type { StoredArticleFiles } from './image-storage.service.js';
 import { CollectionHistoryService } from './collection-history.service.js';
 import { categoryForBoard } from '../articles/article-category.js';
 
+function collectionError(error: unknown) {
+  const body = error instanceof HttpException ? error.getResponse() : null;
+  return body && typeof body === 'object'
+    ? (body as { code?: string; message?: string })
+    : undefined;
+}
+
+const imageErrors = new Set([
+  'SOURCE_SIZE_EXCEEDED',
+  'SOURCE_URL_NOT_ALLOWED',
+  'SOURCE_CONTENT_TYPE_INVALID',
+  'SOURCE_REDIRECT_FAILED',
+  'SOURCE_EMPTY',
+  'SOURCE_TIMEOUT',
+  'SOURCE_REQUEST_FAILED',
+  'IMAGE_DOWNLOAD_FAILED',
+  'IMAGE_BATCH_TIMEOUT',
+  'IMAGE_BATCH_SIZE_EXCEEDED',
+  'IMAGE_FORMAT_UNSUPPORTED',
+]);
+
 @Injectable()
 export class CollectionService {
   private readonly logger = new Logger(CollectionService.name);
-  private readonly inFlight = new Map<string, Promise<CollectionResult>>();
+  private readonly inFlight = new Map<
+    string,
+    { task: Promise<CollectionResult>; textOnly: boolean }
+  >();
 
   constructor(
     private readonly articles: ArticlesService,
@@ -34,11 +58,12 @@ export class CollectionService {
     private readonly history: CollectionHistoryService,
   ) {}
 
-  async collect(inputUrl: string): Promise<CollectionResult> {
+  async collect(inputUrl: string, textOnly = false): Promise<CollectionResult> {
     const url = normalizeArticleUrl(inputUrl);
     const pending = this.inFlight.get(url);
-    if (pending) return { article: (await pending).article, created: false };
-    if (this.inFlight.size >= 3)
+    if (pending?.textOnly === textOnly)
+      return { article: (await pending.task).article, created: false };
+    if (pending || this.inFlight.size >= 3)
       throw new HttpException(
         {
           code: 'COLLECTION_BUSY',
@@ -46,7 +71,7 @@ export class CollectionService {
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
-    const task = this.collectOne(url).then(async (result) => {
+    const task = this.collectOne(url, textOnly).then(async (result) => {
       try {
         await this.history.record(result.article, result.created);
       } catch {
@@ -58,7 +83,7 @@ export class CollectionService {
       }
       return result;
     });
-    this.inFlight.set(url, task);
+    this.inFlight.set(url, { task, textOnly });
     try {
       return await task;
     } finally {
@@ -66,14 +91,14 @@ export class CollectionService {
     }
   }
 
-  private async collectOne(url: string): Promise<CollectionResult> {
+  private async collectOne(
+    url: string,
+    textOnly: boolean,
+  ): Promise<CollectionResult> {
     const existing = await this.articles.findBySourceUrl(url);
     if (existing) return { article: existing, created: false };
     const articleId = randomUUID();
-    const extracted = this.extractor.extract(
-      await this.source.download(url, 'article'),
-      url,
-    );
+    const extracted = await this.extractSource(url, textOnly);
     if (extracted.warnings.length)
       this.logger.warn(
         `Article ${extracted.sourceArticleId}: ${[...new Set(extracted.warnings)].join(', ')}`,
@@ -96,8 +121,12 @@ export class CollectionService {
           .length
       ) {
         throw new BadGatewayException({
-          code: 'EXTRACTED_ARTICLE_INVALID',
-          message: '추출한 기사 정보가 저장 형식과 일치하지 않습니다.',
+          code: textOnly
+            ? 'TEXT_ONLY_SOURCE_UNAVAILABLE'
+            : 'EXTRACTED_ARTICLE_INVALID',
+          message: textOnly
+            ? '원문에서 가져온 텍스트나 기사 정보가 저장 형식과 일치하지 않습니다.'
+            : '추출한 기사 정보가 저장 형식과 일치하지 않습니다.',
         });
       }
       await this.storage.promote(batch);
@@ -125,7 +154,38 @@ export class CollectionService {
         if (saved && error instanceof ConflictException)
           return { article: saved, created: false };
       } else if (batch) await this.storage.cleanup(batch);
+      else if (!textOnly) {
+        const failure = collectionError(error);
+        if (failure?.code && imageErrors.has(failure.code))
+          throw new BadGatewayException({
+            code: 'COLLECTION_TEXT_ONLY_AVAILABLE',
+            message: failure.message ?? '기사 이미지를 수집하지 못했습니다.',
+          });
+      }
       throw error;
+    }
+  }
+
+  private async extractSource(url: string, textOnly: boolean) {
+    try {
+      const html = await this.source.download(url, 'article');
+      return this.extractor.extract(html, url, textOnly);
+    } catch (error) {
+      const failure = collectionError(error);
+      if (
+        !textOnly ||
+        !(error instanceof HttpException) ||
+        !failure?.code ||
+        failure.code === 'TEXT_ONLY_NO_BODY'
+      )
+        throw error;
+      throw new HttpException(
+        {
+          code: 'TEXT_ONLY_SOURCE_UNAVAILABLE',
+          message: `텍스트만 수집하지 못했습니다. ${failure.message ?? '원문을 확인해 주세요.'}`,
+        },
+        error.getStatus(),
+      );
     }
   }
 }

@@ -4,10 +4,35 @@ import { parseWorkspace } from "../src/utils/collectionWorkspace.ts";
 import { getErrorGuide } from "../src/utils/errorGuides.ts";
 import { ApiError, asApiError } from "../src/utils/apiError.ts";
 import {
+  collectArticle,
+  controlCollectionBatch,
   getArticle,
   isTranslationConnectionError,
   shouldStopTranslationBatch,
 } from "../src/api/articles.ts";
+
+test("collection only sends the text-only option after confirmation", async () => {
+  const original = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return Response.json({
+      id: "article",
+      contentBlocks: [],
+      images: [],
+      collectionOrigin: "extracted",
+    });
+  };
+  try {
+    const url = "https://www.sogang.ac.kr/ko/detail/1";
+    await collectArticle(url);
+    await collectArticle(url, true);
+    await controlCollectionBatch("batch", "retry", { textOnly: true });
+    assert.deepEqual(bodies, [{ url }, { url, textOnly: true }, { textOnly: true }]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 test("temporary provider outages use a service recovery guide rather than a key or quota warning", () => {
   const guide = getErrorGuide("TRANSLATION_SERVICE_UNAVAILABLE", "translation");

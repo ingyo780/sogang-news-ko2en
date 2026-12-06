@@ -177,15 +177,21 @@ export async function completeCollectionResults(
 export function controlCollectionBatch(
   id: string,
   action: "start" | "cancel" | "retry",
-  sourceIds?: string[],
+  options: { sourceIds?: string[]; textOnly?: boolean } = {},
 ): Promise<CollectionBatch> {
   return request(
     `/api/collection/batches/${encodeURIComponent(id)}/${action}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      ...(action === "start"
-        ? { body: JSON.stringify(sourceIds ? { sourceIds } : {}) }
+      ...(action !== "cancel"
+        ? {
+            body: JSON.stringify(
+              action === "start"
+                ? { sourceIds: options.sourceIds }
+                : { textOnly: options.textOnly },
+            ),
+          }
         : {}),
     },
   );
@@ -216,13 +222,16 @@ export function updateSourceDate(
     },
   );
 }
-export async function collectArticle(url: string): Promise<CollectedArticle> {
+export async function collectArticle(
+  url: string,
+  textOnly = false,
+): Promise<CollectedArticle> {
   const result = await request<
     Article & { collectionOrigin: CollectedArticle["collectionOrigin"] }
   >("/api/articles/collect", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(textOnly ? { url, textOnly } : { url }),
   });
   return {
     ...summarizeArticle(result),

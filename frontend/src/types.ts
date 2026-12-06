@@ -101,6 +101,7 @@ export interface CollectionBatchItem {
   articleId: string | null;
   errorCode: string | null;
   errorMessage: string | null;
+  canCollectTextOnly?: boolean;
   article: ArticleSummary | null;
 }
 export interface CollectionBatch extends CollectionBatchSummary {

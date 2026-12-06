@@ -29,6 +29,14 @@ import type {
 
 const activeStates = ['DISCOVERING', 'COLLECTING'] as const;
 const lease = () => new Date(Date.now() + 180000);
+// Retain the confirmed mode with the queued item across restarts and leases.
+const textOnlyPending = 'COLLECTION_TEXT_ONLY_PENDING';
+const textOnlyCandidates = [
+  'COLLECTION_TEXT_ONLY_AVAILABLE',
+  // Failures recorded by earlier versions used the underlying source codes.
+  'SOURCE_STRUCTURE_UNSUPPORTED', 'SOURCE_URL_NOT_ALLOWED', 'SOURCE_SIZE_EXCEEDED',
+  'IMAGE_DOWNLOAD_FAILED', 'IMAGE_BATCH_TIMEOUT', 'IMAGE_BATCH_SIZE_EXCEEDED', 'IMAGE_FORMAT_UNSUPPORTED',
+];
 const failure = (error: unknown) => {
   const body = error instanceof HttpException ? error.getResponse() : null;
   return body &&
@@ -176,6 +184,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
         : null,
       items: page.map((row) => ({
         ...row,
+        canCollectTextOnly: row.state === 'FAILED' && !!row.publishedAt && textOnlyCandidates.includes(row.errorCode ?? ''),
         publishedAt: row.publishedAt?.toISOString() ?? null,
         article: row.articleId ? (summaries.get(row.articleId) ?? null) : null,
       })),
@@ -240,7 +249,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
     });
     return this.get(id);
   }
-  async retry(id: string) {
+  async retry(id: string, textOnly = false) {
     await this.prisma.$transaction(async (tx) => {
       const job = await tx.collectionBatch.findUnique({ where: { id } });
       if (!job || !['FAILED', 'PARTIAL', 'CANCELLED'].includes(job.state))
@@ -264,6 +273,16 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
           code: 'COLLECTION_BATCH_STATE_CHANGED',
           message: '작업 상태가 변경되었습니다. 다시 조회하세요.',
         });
+      if (textOnly)
+        await tx.collectionBatchItem.updateMany({
+          where: {
+            batchId: id,
+            state: 'FAILED',
+            publishedAt: { not: null },
+            errorCode: { in: textOnlyCandidates },
+          },
+          data: { state: 'PENDING', errorCode: textOnlyPending, errorMessage: null },
+        });
       await tx.collectionBatchItem.updateMany({
         where: {
           batchId: id,
@@ -271,7 +290,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
           publishedAt: { not: null },
           OR: [
             { errorCode: null },
-            { errorCode: { not: 'SOURCE_CATEGORY_CONFLICT' } },
+            { errorCode: { notIn: ['SOURCE_CATEGORY_CONFLICT', textOnlyPending] } },
           ],
         },
         data: { state: 'PENDING', errorCode: null, errorMessage: null },
@@ -466,7 +485,7 @@ export class CollectionBatchService implements OnModuleInit, OnModuleDestroy {
     let data: Prisma.CollectionBatchItemUpdateInput;
     let articleId = item.articleId;
     try {
-      const result = await this.collection.collect(item.sourceUrl);
+      const result = await this.collection.collect(item.sourceUrl, item.errorCode === textOnlyPending);
       articleId = result.article.id;
       const range = collectionRange(job.startDate, job.endDate);
       if (

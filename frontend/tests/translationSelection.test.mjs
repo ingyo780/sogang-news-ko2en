@@ -5,9 +5,41 @@ import {
   saveTranslationSelection,
   mapConcurrent,
   readTranslationSettings,
+  translationWorkArticles,
 } from "../src/utils/translationSelection.ts";
 import { parseWorkspace } from "../src/utils/collectionWorkspace.ts";
 import { completeCollectionResults } from "../src/api/articles.ts";
+import { sortPublishedArticles } from "../src/utils/articleStatus.ts";
+
+test("a publication submitted elsewhere leaves the translation work list", () => {
+  const articles = [
+    { id: "remaining", status: "APPROVED" },
+    { id: "accepted", status: "PUBLISHING" },
+    { id: "completed", status: "PUBLISHED" },
+    { id: "retry", status: "UPLOAD_FAILED" },
+    { id: "check", status: "UPLOAD_UNKNOWN" },
+  ];
+  assert.deepEqual(translationWorkArticles(articles, false), [articles[0]]);
+  assert.deepEqual(translationWorkArticles([articles[3]], true), [articles[3]]);
+});
+
+test("published articles can use completion time or original date", () => {
+  const articles = [
+    { id: "new-source", publishedAt: "2026-12-05", updatedAt: "2026-12-07" },
+    { id: "new-upload", publishedAt: "2026-11-20", updatedAt: "2026-12-06" },
+    { id: "missing-date", publishedAt: null, updatedAt: "2026-12-01" },
+  ];
+  const jobs = {
+    "new-source": { completedAt: "2026-12-05T02:00:00Z" },
+    "new-upload": { completedAt: "2026-12-06T02:00:00Z" },
+  };
+  assert.deepEqual(sortPublishedArticles(articles, jobs, "latest"), [
+    articles[1],
+    articles[0],
+    articles[2],
+  ]);
+  assert.deepEqual(sortPublishedArticles(articles, jobs, "source"), articles);
+});
 
 test("translation handoff pins only the credential reference and model", () => {
   const original = globalThis.sessionStorage;

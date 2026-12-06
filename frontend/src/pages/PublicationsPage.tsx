@@ -7,7 +7,12 @@ import {
   reconcilePublication,
 } from "../api/articles";
 import type { ArticleStatus, ArticleSummary, Publication } from "../types";
-import { formatDate, statusLabel } from "../utils/articleStatus";
+import {
+  formatDate,
+  sortPublishedArticles,
+  statusLabel,
+} from "../utils/articleStatus";
+import type { PublicationOrder } from "../utils/articleStatus";
 import { confirmPublish } from "../utils/confirmPublish";
 import ErrorNotice from "../components/ErrorNotice";
 import { ApiError, asApiError } from "../utils/apiError";
@@ -39,6 +44,7 @@ const phaseLabel: Record<string, string> = {
 export default function PublicationsPage() {
   const location = useLocation();
   const [tab, setTab] = useState<Tab>("ready");
+  const [order, setOrder] = useState<PublicationOrder>("latest");
   const [category, setCategory] = useState<CategoryFilter>("ALL");
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [jobs, setJobs] = useState<Record<string, Publication>>({});
@@ -275,7 +281,11 @@ export default function PublicationsPage() {
   const stageArticles = articles.filter((article) =>
     tabs.find((item) => item.id === tab)!.statuses.includes(article.status),
   );
-  const rows = filterCategory(stageArticles, category);
+  const categoryRows = filterCategory(stageArticles, category);
+  const rows =
+    tab === "published"
+      ? sortPublishedArticles(categoryRows, jobs, order)
+      : categoryRows;
   const selectableRows = rows.filter((article) =>
     ["APPROVED", "UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(article.status),
   );
@@ -346,6 +356,21 @@ export default function PublicationsPage() {
           setSelected([]);
         }}
       />
+      {tab === "published" && (
+        <div className="selection-toolbar">
+          <select
+            className="category-select"
+            aria-label="게시 완료 기사 정렬"
+            value={order}
+            onChange={(event) =>
+              setOrder(event.target.value === "source" ? "source" : "latest")
+            }
+          >
+            <option value="latest">최신 게시 순</option>
+            <option value="source">원본 게시 날짜 순</option>
+          </select>
+        </div>
+      )}
       {(tab === "ready" || tab === "failed") && (
         <div className="selection-toolbar">
           {/* 모두 선택돼 있으면 '전체 해제', 아니면 '전체 선택' */}
