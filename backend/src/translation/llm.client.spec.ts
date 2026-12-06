@@ -63,11 +63,16 @@ describe('translation response validation', () => {
         .fn()
         .mockImplementation(async (_context, _instructions, text, schema) => {
           const payload = JSON.parse(text);
-          expect(payload.articleContext).toEqual(input);
+          expect(payload.articleContext).toEqual(
+            input.map((item, index) => ({
+              ...item,
+              id: index === 7 ? 'image:8' : `i${index + 1}`,
+            })),
+          );
           expect(schema.properties.items.items.properties.id.enum).toEqual(
             payload.items.map((item) => item.id),
           );
-          if (payload.items[0].id === 'block:6') {
+          if (payload.items[0].id === 'i7') {
             expect(payload.completedItems[0].entities[0].entityKey).toBe(
               'hong',
             );
@@ -115,7 +120,7 @@ describe('translation response validation', () => {
       const valid = {
         items: [
           {
-            id: 'body',
+            id: 'i1',
             textEn: 'Sogang University hosted the event.',
             issues: [],
             entities: [entity],
@@ -200,7 +205,7 @@ describe('translation response validation', () => {
         JSON.stringify({
           items: [
             {
-              id: 'body',
+              id: 'i1',
               textEn: 'Hong visited.',
               issues: [],
               entities: [
@@ -263,6 +268,87 @@ describe('translation response validation', () => {
       },
     });
   });
+  it.each(['gemini', 'openai', 'claude'] as const)(
+    'recovers an unknown %s item ID and restores original title and image IDs',
+    async (provider) => {
+      const input = [
+        { id: 'title-original', textKo: '기사 제목' },
+        { id: 'image:original-photo', textKo: '사진 설명' },
+      ];
+      const providers = {
+        request: vi
+          .fn()
+          .mockImplementation(
+            async (_context, _instructions, payload, schema) => {
+              const request = JSON.parse(payload);
+              expect(request.items.map((item) => item.id)).toEqual([
+                'i1',
+                'image:2',
+              ]);
+              expect(schema.properties.items.items.properties.id.enum).toEqual([
+                'i1',
+                'image:2',
+              ]);
+              expect(request.previousEntities[0].occurrences[0].key).toBe(
+                'image:2',
+              );
+              if (!request.responseCorrection)
+                return JSON.stringify({
+                  items: [
+                    { id: 'e1', textEn: 'Wrong', issues: [], entities: [] },
+                  ],
+                });
+              expect(request.responseCorrection).toEqual({
+                reason: 'UNKNOWN_ITEM_ID',
+              });
+              return JSON.stringify({
+                items: [
+                  {
+                    id: 'image:2',
+                    textEn: 'Caption',
+                    issues: [],
+                    entities: [],
+                  },
+                  { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+                ],
+              });
+            },
+          ),
+      };
+      const result = await new LlmClient(
+        providers as unknown as TranslationProviders,
+      ).translate(
+        input,
+        [],
+        '',
+        [
+          {
+            id: 'entity-id',
+            identity: 'e1',
+            kind: 'term',
+            source: '사진',
+            canonicalEn: 'Photo',
+            confirmed: true,
+            occurrences: [
+              {
+                key: 'image:original-photo',
+                start: 0,
+                end: 5,
+                text: 'Photo',
+                role: 'name',
+              },
+            ],
+          },
+        ],
+        { ...geminiContext, provider },
+      );
+      expect(result).toMatchObject([
+        { id: 'title-original', textEn: 'Title' },
+        { id: 'image:original-photo', textEn: 'Caption' },
+      ]);
+      expect(providers.request).toHaveBeenCalledTimes(2);
+    },
+  );
   it.each([
     [
       'UNKNOWN_ITEM_ID',
@@ -271,8 +357,8 @@ describe('translation response validation', () => {
     [
       'DUPLICATE_ITEM_ID',
       [
-        { id: 'title', textEn: 'Title', issues: [], entities: [] },
-        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
       ],
     ],
   ])(
@@ -324,7 +410,7 @@ describe('translation response validation', () => {
     ],
   ])('preserves strict rejection and reports %s', async (reason, entities) => {
     respond({
-      items: [{ id: 'body', textEn: 'Hong visited.', issues: [], entities }],
+      items: [{ id: 'i1', textEn: 'Hong visited.', issues: [], entities }],
     });
     await expect(
       client().translate([{ id: 'body', textKo: '홍길동이 방문했다.' }]),
@@ -349,7 +435,7 @@ describe('translation response validation', () => {
     respond({
       items: [
         {
-          id: 'body',
+          id: 'i1',
           textEn: 'Hong',
           issues: [],
           entities: [
@@ -390,7 +476,7 @@ describe('translation response validation', () => {
     respond({
       items: [
         {
-          id: 'body',
+          id: 'i1',
           textEn: 'Hong visited on the 13th.',
           entities: [entity],
           issues: [issue],
@@ -403,7 +489,7 @@ describe('translation response validation', () => {
     respond({
       items: [
         {
-          id: 'body',
+          id: 'i1',
           textEn: 'Hong visited on the 13th.',
           entities: [{ ...entity, occurrence: 1 }],
           issues: [],
@@ -416,7 +502,7 @@ describe('translation response validation', () => {
     respond({
       items: [
         {
-          id: 'body',
+          id: 'i1',
           textEn: 'Hong visited.',
           entities: [entity, entity],
           issues: [],
@@ -430,8 +516,8 @@ describe('translation response validation', () => {
   it('includes editor guidance while keeping the structured output contract', async () => {
     respond({
       items: [
-        { id: 'title', textEn: 'Title', issues: [], entities: [] },
-        { id: 'body', textEn: 'Body', issues: [], entities: [] },
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i2', textEn: 'Body', issues: [], entities: [] },
       ],
     });
     await client().translate(items, [], 'Use short sentences.');
@@ -452,8 +538,8 @@ describe('translation response validation', () => {
   it('matches IDs rather than output order and preserves line breaks', async () => {
     respond({
       items: [
-        { id: 'body', textEn: 'First\nSecond', issues: [], entities: [] },
-        { id: 'title', textEn: ' Title ', issues: [], entities: [] },
+        { id: 'i2', textEn: 'First\nSecond', issues: [], entities: [] },
+        { id: 'i1', textEn: ' Title ', issues: [], entities: [] },
       ],
     });
     expect(
@@ -471,9 +557,9 @@ describe('translation response validation', () => {
   it('returns trimmed issue reasons for each item and drops empty ones', async () => {
     respond({
       items: [
-        { id: 'title', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
         {
-          id: 'body',
+          id: 'i2',
           textEn: 'Body',
           issues: [' "홍길동"을 "Hong Gil-dong"으로 옮겼습니다. ', ' '],
           entities: [],
@@ -500,30 +586,30 @@ describe('translation response validation', () => {
     {},
     { items: null },
     { items: 'wrong' },
-    { items: [{ id: 'title', textEn: 'Title', issues: [] }] },
-    { items: [{ id: 'title', textEn: 123 }] },
+    { items: [{ id: 'i1', textEn: 'Title', issues: [] }] },
+    { items: [{ id: 'i1', textEn: 123 }] },
     {
       items: [
-        { id: 'title', textEn: 'A' },
-        { id: 'body', textEn: 'B' },
+        { id: 'i1', textEn: 'A' },
+        { id: 'i2', textEn: 'B' },
       ],
     },
     {
       items: [
-        { id: 'title', textEn: 'A', issues: [1] },
-        { id: 'body', textEn: 'B', issues: [], entities: [] },
+        { id: 'i1', textEn: 'A', issues: [1] },
+        { id: 'i2', textEn: 'B', issues: [], entities: [] },
       ],
     },
     {
       items: [
-        { id: 'title', textEn: 'A' },
-        { id: 'title', textEn: 'B' },
+        { id: 'i1', textEn: 'A' },
+        { id: 'i1', textEn: 'B' },
       ],
     },
     {
       items: [
-        { id: 'title', textEn: 'A' },
-        { id: 'body', textEn: 'B' },
+        { id: 'i1', textEn: 'A' },
+        { id: 'i2', textEn: 'B' },
         { id: 'extra', textEn: 'C' },
       ],
     },
@@ -535,15 +621,15 @@ describe('translation response validation', () => {
   });
   it('rejects missing or empty translations', async () => {
     respond({
-      items: [{ id: 'title', textEn: 'Title', issues: [], entities: [] }],
+      items: [{ id: 'i1', textEn: 'Title', issues: [], entities: [] }],
     });
     await expect(client().translate(items)).rejects.toMatchObject({
       response: { code: 'TRANSLATION_INCOMPLETE' },
     });
     respond({
       items: [
-        { id: 'title', textEn: 'Title', issues: [], entities: [] },
-        { id: 'body', textEn: ' ', issues: [], entities: [] },
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i2', textEn: ' ', issues: [], entities: [] },
       ],
     });
     await expect(client().translate(items)).rejects.toMatchObject({

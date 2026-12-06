@@ -53,7 +53,7 @@ export interface GlossaryEntry {
 // 모델에게 주는 번역 규칙
 const INSTRUCTIONS = [
   'Translate Sogang University news from Korean into natural English for international readers. Keep names, numbers, dates and titles accurate. Preserve every fact and source line break; add or omit nothing.',
-  'Return only JSON matching the supplied schema. Use compact JSON with no formatting whitespace outside string values; keep textEn plain text without HTML or Markdown. Translate every requested item exactly once with its original id.',
+  'Return compact JSON matching the supplied schema, with plain textEn and no HTML or Markdown. Translate each entry in items exactly once. Copy its id verbatim (including any image: prefix); never use an entityKey, a reference-only item ID or an invented ID as an item id.',
   'Use articleContext and completedItems only as references; return only requested items. Resolve caption and paragraph references using the full article. Reuse completedItems entity keys and full-name spellings for the same real entities.',
   'Use glossary English names exactly. Map unambiguous campus abbreviations and department/major suffix variants (e.g. 컴공/컴퓨터공학과) to the same organization. Distinguish ordinary subject words (e.g. 화학 정보), unrelated institutions and ambiguous names; never invent official names.',
   'Omit entity records for Sogang units rendered with their exact full glossary spelling: the server records those mentions. Still translate those names in textEn. Report their English aliases or variant renderings, and all other organizations, people, named titles and named terms. For each reported occurrence, source must quote the exact Korean expression in this item; translation must be the exact English name substring, excluding surrounding titles and possessives.',
@@ -63,7 +63,7 @@ const INSTRUCTIONS = [
   'For an unconfirmed official spelling, use one short Korean sentence in reason at its first article-wide appearance, stating the concrete uncertainty. The source and translation fields already carry the names; do not repeat them in reason. Use an empty reason for later occurrences and glossary/source-confirmed names.',
   'In issues, flag only concrete non-name uncertainties: number for source/translation number, date or unit discrepancies; meaning for suspected omitted/added facts, attribution, negation or award level; ambiguity for source ambiguity or unexplained abbreviations. Each issue needs category, source, translation and a concrete Korean reason.',
   'Do not duplicate entity spelling warnings in issues or flag style, common words or unsupported generic concerns. Do not invent facts or claim external verification. Use empty arrays when nothing qualifies.',
-  'If responseCorrection is provided, fix the prior response using its validation code and original items. Preserve accurate translations, quote source names exactly, verify every entity substring and zero-based occurrence against textEn, and return the complete corrected requested items, not a patch.',
+  'If responseCorrection is provided, return all requested items again. For item ID errors start from items. If previousResponse is supplied, correct it while preserving accurate translations and checking each entity source, translation and zero-based occurrence.',
 ].join('\n');
 
 // 답을 반드시 { items: [{ id, textEn, issues }] } 모양의 JSON으로 받기 위한 스키마
@@ -132,6 +132,32 @@ const RESULT_SCHEMA = {
   additionalProperties: false,
 };
 
+function resultSchema(items: TranslationItem[], gemini: boolean) {
+  // Keep very large article schemas within provider grammar limits. The parser
+  // still validates every ID even when the schema cannot enumerate them.
+  if (!gemini && items.length > 64) return RESULT_SCHEMA;
+  const array = RESULT_SCHEMA.properties.items;
+  return {
+    ...RESULT_SCHEMA,
+    properties: {
+      items: {
+        ...array,
+        ...(gemini ? { minItems: items.length, maxItems: items.length } : {}),
+        items: {
+          ...array.items,
+          properties: {
+            ...array.items.properties,
+            id: { type: 'string', enum: items.map((item) => item.id) },
+          },
+        },
+      },
+    },
+  };
+}
+
+const idErrors = new Set(['UNKNOWN_ITEM_ID', 'DUPLICATE_ITEM_ID']);
+const reviewKey = (id: string) => (id.startsWith('image:') ? id : `text:${id}`);
+
 // 문자열만 들어 있는 배열인지 확인
 const isIssueArray = (value: unknown): value is (string | TranslationIssue)[] =>
   Array.isArray(value) &&
@@ -172,11 +198,32 @@ export class LlmClient {
     this.assertConfigured(context);
     if (items.length === 0) return [];
 
+    const wireItems = items.map(({ id, textKo }, index) => ({
+      id: `${id.startsWith('image:') ? 'image:' : 'i'}${index + 1}`,
+      textKo,
+    }));
+    const originalIds = new Map(
+      wireItems.map((item, index) => [item.id, items[index].id]),
+    );
+    const wireKeys = new Map(
+      items.map((item, index) => [
+        reviewKey(item.id),
+        reviewKey(wireItems[index].id),
+      ]),
+    );
+    const previous = previousEntities.map((entity) => ({
+      ...entity,
+      occurrences: entity.occurrences.flatMap((occurrence) => {
+        const key = wireKeys.get(occurrence.key);
+        return key ? [{ ...occurrence, key }] : [];
+      }),
+    }));
+
     // Dense entity metadata can make even a short article a large generation.
     // Gemini receives bounded groups, while every group retains the full source
     // context and previously validated names. Persistence remains all-or-nothing.
     const batches: TranslationItem[][] = [];
-    for (const item of items) {
+    for (const item of wireItems) {
       const last = batches.at(-1);
       if (
         !last ||
@@ -194,14 +241,14 @@ export class LlmClient {
     for (const batch of batches) {
       const reference =
         batches.length > 1
-          ? { articleContext: items, completedItems: completed }
+          ? { articleContext: wireItems, completedItems: completed }
           : undefined;
       let outputText = await this.request(
         context!,
         batch,
         glossary,
         instructions,
-        previousEntities,
+        previous,
         reference,
       );
       let translated: TranslatedItem[];
@@ -210,6 +257,12 @@ export class LlmClient {
       } catch (error) {
         const details =
           error instanceof HttpException ? error.getResponse() : null;
+        const reason =
+          details &&
+          typeof details === 'object' &&
+          'validationReason' in details
+            ? String(details.validationReason)
+            : 'MISSING_TRANSLATION';
         if (
           correctionsRemaining === 0 ||
           !details ||
@@ -219,15 +272,12 @@ export class LlmClient {
             String(details.code),
           ) ||
           (context!.provider !== 'gemini' &&
-            (!('validationReason' in details) ||
-              !String(details.validationReason).startsWith('ENTITY_')))
+            !reason.startsWith('ENTITY_') &&
+            !idErrors.has(reason) &&
+            reason !== 'MISSING_TRANSLATION')
         )
           throw error;
         correctionsRemaining--;
-        const reason =
-          'validationReason' in details
-            ? String(details.validationReason)
-            : 'MISSING_TRANSLATION';
         this.logger.warn(
           `Requesting response correction: provider=${context!.provider} model=${context!.model} reason=${reason}`,
         );
@@ -236,10 +286,15 @@ export class LlmClient {
           batch,
           glossary,
           instructions,
-          previousEntities,
+          previous,
           {
             ...reference,
-            responseCorrection: { reason, previousResponse: outputText },
+            responseCorrection: {
+              reason,
+              ...(idErrors.has(reason) || reason === 'MISSING_TRANSLATION'
+                ? {}
+                : { previousResponse: outputText }),
+            },
           },
         );
         // A second invalid answer is an explicit failure, never silently stripped
@@ -248,7 +303,10 @@ export class LlmClient {
       }
       completed.push(...translated);
     }
-    return completed;
+    return completed.map((item) => ({
+      ...item,
+      id: originalIds.get(item.id)!,
+    }));
   }
 
   private async request(
@@ -260,7 +318,7 @@ export class LlmClient {
     reference?: {
       articleContext?: TranslationItem[];
       completedItems?: TranslatedItem[];
-      responseCorrection?: { reason: string; previousResponse: string };
+      responseCorrection?: { reason: string; previousResponse?: string };
     },
   ): Promise<string> {
     return this.providers.request(
@@ -298,25 +356,7 @@ export class LlmClient {
           ? { responseCorrection: reference.responseCorrection }
           : {}),
       }),
-      context.provider === 'gemini'
-        ? {
-            ...RESULT_SCHEMA,
-            properties: {
-              items: {
-                ...RESULT_SCHEMA.properties.items,
-                minItems: items.length,
-                maxItems: items.length,
-                items: {
-                  ...RESULT_SCHEMA.properties.items.items,
-                  properties: {
-                    ...RESULT_SCHEMA.properties.items.items.properties,
-                    id: { type: 'string', enum: items.map((item) => item.id) },
-                  },
-                },
-              },
-            },
-          }
-        : RESULT_SCHEMA,
+      resultSchema(items, context.provider === 'gemini'),
     );
   }
 

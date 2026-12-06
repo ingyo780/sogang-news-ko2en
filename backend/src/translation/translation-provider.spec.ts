@@ -9,8 +9,8 @@ const source = [
 ];
 const result = {
   items: [
-    { id: 'title', textEn: 'Title', issues: [], entities: [] },
-    { id: 'image:photo', textEn: 'Photo caption', issues: [], entities: [] },
+    { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+    { id: 'image:2', textEn: 'Photo caption', issues: [], entities: [] },
   ],
 };
 const context = (provider: 'gemini' | 'claude'): TranslationContext => ({
@@ -231,29 +231,27 @@ describe('native translation providers', () => {
     },
   );
   it('rejects malformed Claude output using the same item ID checks', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        reply({
-          stop_reason: 'end_turn',
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                items: [
-                  {
-                    id: 'unexpected',
-                    textEn: 'Title',
-                    issues: [],
-                    entities: [],
-                  },
-                ],
-              }),
-            },
-          ],
-        }),
-      ),
+    const fetcher = vi.fn().mockImplementation(async () =>
+      reply({
+        stop_reason: 'end_turn',
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              items: [
+                {
+                  id: 'unexpected',
+                  textEn: 'Title',
+                  issues: [],
+                  entities: [],
+                },
+              ],
+            }),
+          },
+        ],
+      }),
     );
+    vi.stubGlobal('fetch', fetcher);
     await expect(
       new LlmClient(new TranslationProviders()).translate(
         source,
@@ -263,8 +261,12 @@ describe('native translation providers', () => {
         context('claude'),
       ),
     ).rejects.toMatchObject({
-      response: { code: 'TRANSLATION_INVALID_RESPONSE' },
+      response: {
+        code: 'TRANSLATION_INVALID_RESPONSE',
+        validationReason: 'UNKNOWN_ITEM_ID',
+      },
     });
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('filters unsupported models and reads all Gemini list pages', async () => {
     const fetcher = vi
