@@ -57,7 +57,7 @@ export const ORG_UNIT_ALIASES: Readonly<Record<string, string>> = {
 
 export function isOtherUniversity(before: string): boolean {
   const institution =
-    /([가-힣A-Za-z]+대학교|서울대|연세대|고려대|성균관대|한양대|중앙대|경희대|이화여대|KAIST|POSTECH)\s*(?:의\s*)?$/iu.exec(
+    /(?:^|[^\p{L}\p{N}])([가-힣A-Za-z]+대학교|서울대|연세대|고려대|성균관대|한양대|중앙대|경희대|이화여대|부산대|경북대|전남대|충남대|KAIST|POSTECH)\s*(?:의\s*)?$/iu.exec(
       before,
     )?.[1];
   return !!institution && !institution.includes('서강');
@@ -70,9 +70,17 @@ export function matchingOrgUnits<T extends { ko: string }>(
   text: string,
   units: T[],
 ): T[] {
-  const source = text;
-  const claimed: { start: number; end: number }[] = [];
-  const found = new Set<T>();
+  const found = new Set(
+    matchingOrgUnitMentions(text, units).map(({ unit }) => unit),
+  );
+  return units.filter((unit) => found.has(unit));
+}
+
+export function matchingOrgUnitMentions<T extends { ko: string }>(
+  source: string,
+  units: T[],
+): { unit: T; start: number; end: number }[] {
+  const claimed: { unit: T; start: number; end: number }[] = [];
   for (const unit of [...units].sort(
     (a, b) => b.ko.replace(/\s/g, '').length - a.ko.replace(/\s/g, '').length,
   )) {
@@ -82,7 +90,7 @@ export function matchingOrgUnits<T extends { ko: string }>(
       ...Object.entries(ORG_UNIT_ALIASES)
         .filter(([, target]) => target === canonical)
         .map(([alias]) => alias),
-    ];
+    ].sort((a, b) => b.length - a.length);
     for (const name of forms) {
       if (!name) continue;
       const pattern = new RegExp(
@@ -107,10 +115,19 @@ export function matchingOrgUnits<T extends { ko: string }>(
         const tail = after.replace(/^\s+/, '');
         // A council/association made up of units is a separate organization.
         if (/^(?:협의회|연합회|협회)/u.test(tail)) continue;
-        const department =
-          /^(?:학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.test(
+        const suffix =
+          /^(학과|학부|전공|과(?!학)|부)(?=$|[^\p{L}\p{N}]|[은는이가을를의와과도만]|에서|에게|으로|로|장|소속|담당)/u.exec(
             tail,
-          );
+          )?.[1];
+        // A standalone 과 can also mean "and". Require affiliation context
+        // when it is followed by a space and another word.
+        const department =
+          suffix &&
+          (suffix !== '과' ||
+            !/^\s+\S/u.test(tail.slice(1)) ||
+            /^과\s+(?:[가-힣]{2,4}\s+)?(?:교수|연구팀|학생|동문|소속|조교|연구원)/u.test(
+              tail,
+            ));
         const alumni =
           /[([（]\s*$/u.test(before) &&
           /^['’]?\d{2,4}(?=$|[^\p{L}\p{N}])/u.test(tail);
@@ -131,12 +148,18 @@ export function matchingOrgUnits<T extends { ko: string }>(
           !(complete ? completeTail : department || alumni || labeled || alias)
         )
           continue;
-        found.add(unit);
-        claimed.push({ start, end });
+        claimed.push({
+          unit,
+          start,
+          end:
+            !complete && department
+              ? end + after.length - tail.length + suffix.length
+              : end,
+        });
       }
     }
   }
-  return units.filter((unit) => found.has(unit));
+  return claimed.sort((a, b) => a.start - b.start);
 }
 
 export function isGeneratedOrgUnitIssue(issue: ReviewIssue) {
@@ -196,37 +219,46 @@ export function completeEntityOccurrences(
           .map((occurrence) => occurrence.text),
       ),
     ];
+    const officialSource =
+      entity.officialSource ??
+      (entity.identity.startsWith('official:') ? entity.source : undefined);
     for (const segment of segments) {
+      const sourceCount = officialSource
+        ? matchingOrgUnitMentions(segment.ko, [{ ko: officialSource }]).length
+        : undefined;
       if (
-        entity.officialSource || entity.identity.startsWith('official:')
-          ? !matchingOrgUnits(segment.ko, [
-              { ko: entity.officialSource ?? entity.source },
-            ]).length
-          : !segment.ko
-              .replace(/\s/g, '')
-              .includes(entity.source.replace(/\s/g, ''))
+        sourceCount === 0 ||
+        (!officialSource &&
+          !segment.ko
+            .replace(/\s/g, '')
+            .includes(entity.source.replace(/\s/g, '')))
       )
         continue;
-      for (const text of names) {
-        for (const span of nameSpans(segment.en, text)) {
-          if (
-            entities.some((other) =>
-              other.occurrences.some(
-                (occurrence) =>
-                  occurrence.key === segment.key &&
-                  occurrence.start < span.end &&
-                  occurrence.end > span.start,
-              ),
-            )
-          )
-            continue;
-          entity.occurrences.push({
-            ...span,
-            key: segment.key,
-            text,
-            role: 'name',
-          });
-        }
+      const occupied = (span: { start: number; end: number }) =>
+        entities.some((other) =>
+          other.occurrences.some(
+            (occurrence) =>
+              occurrence.key === segment.key &&
+              occurrence.start < span.end &&
+              occurrence.end > span.start,
+          ),
+        );
+      const candidates = names.flatMap((text) =>
+        nameSpans(segment.en, text).map((span) => ({ ...span, text })),
+      );
+      // A subject word can also occur outside the department name in English.
+      if (
+        sourceCount !== undefined &&
+        candidates.filter((span) => !occupied(span)).length +
+          entity.occurrences.filter(
+            (occurrence) => occurrence.key === segment.key,
+          ).length !==
+          sourceCount
+      )
+        continue;
+      for (const span of candidates) {
+        if (!occupied(span))
+          entity.occurrences.push({ ...span, key: segment.key, role: 'name' });
       }
     }
   }
@@ -511,7 +543,7 @@ export function entityReviewChecks(
         continue;
       if (
         segment &&
-        !normalizeName(segment.en).includes(normalizeName(expected))
+        !nameSpans(normalizeName(segment.en), normalizeName(expected)).length
       )
         add(
           `issue-expected:${issue.id}:${key}`,

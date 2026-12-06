@@ -44,6 +44,50 @@ export function articleSegments(
   });
 }
 
+export function reviewIssueDisplayReason(
+  issue: ReviewIssue,
+  entity: ReviewEntity | undefined,
+  segments: ReviewSegment[],
+): string {
+  if (issue.category !== 'name' || !entity) return issue.reason;
+  const sourceUnclear =
+    /원문.*(?:확인되지|확인할 수 없|제시되지|명시되지|밝혀지지|없[습다])/u;
+  if (entity.kind === 'person') {
+    return issue.reason
+      .split('\n')
+      .map((line) =>
+        sourceUnclear.test(line) || /본인(?:이|의)?\s*(?:사용|표기)/u.test(line)
+          ? '이름에 대한 영문 번역을 확인해 주세요.'
+          : line,
+      )
+      .filter((line, index, lines) => lines.indexOf(line) === index)
+      .join('\n');
+  }
+  if (entity.kind !== 'organization' || entity.officialSource || issue.expected)
+    return issue.reason;
+
+  const campusPrefix =
+    /(?:^|[^\p{L}\p{N}])(?:본교|교내|서강대학교|서강대)(?:의)?\s+(?:일반대학원\s+)?$/u;
+  const unit = entity.source.replace(
+    /^(?:본교|교내|서강대학교|서강대)(?:의)?\s+(?:일반대학원\s+)?/u,
+    '',
+  );
+  const campusUnit =
+    unit !== entity.source ||
+    segments.some(({ ko }) => {
+      const offset = ko.indexOf(entity.source);
+      return offset >= 0 && campusPrefix.test(ko.slice(0, offset));
+    });
+  if (!campusUnit || officialOrganization(unit)) return issue.reason;
+  return issue.reason
+    .split('\n')
+    .map((line) =>
+      sourceUnclear.test(line) ? '직제기구표에서 찾아볼 수 없습니다.' : line,
+    )
+    .filter((line, index, lines) => lines.indexOf(line) === index)
+    .join('\n');
+}
+
 const normalizeSource = (text: string) => text.replace(/[\s.·∙・‧]/g, '');
 function stableId(key: string) {
   const hex = createHash('sha256').update(key).digest('hex');
@@ -136,7 +180,7 @@ function normalizeReviewLocations(
     const locations = sourceLocations(unit.ko);
     const missing = locations.some(
       (segment) =>
-        !normalizeName(segment.en).includes(normalizeName(expected)) &&
+        !nameSpans(normalizeName(segment.en), normalizeName(expected)).length &&
         !entity?.occurrences.some(
           (occurrence) =>
             occurrence.key === segment.key && occurrence.role === 'alias',

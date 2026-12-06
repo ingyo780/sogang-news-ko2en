@@ -1,4 +1,4 @@
-import type { ArticleStatus } from "../types";
+import type { ArticleStatus, ArticleSummary, Publication } from "../types";
 
 export const statusLabel: Record<ArticleStatus, string> = {
   COLLECTED: "수집 완료",
@@ -53,4 +53,25 @@ export function formatDate(value: string | null): string {
   return value
     ? new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
     : "—";
+}
+
+export type PublicationOrder = "latest" | "source";
+
+export function sortPublishedArticles<
+  T extends Pick<ArticleSummary, "id" | "publishedAt" | "updatedAt">,
+>(
+  articles: readonly T[],
+  jobs: Record<string, Pick<Publication, "completedAt">>,
+  order: PublicationOrder,
+): T[] {
+  const timestamp = (value?: string | null) => Date.parse(value ?? "") || 0;
+  const completionTime = (article: T) =>
+    timestamp(jobs[article.id]?.completedAt) || timestamp(article.updatedAt);
+  return [...articles].sort((a, b) => {
+    const sourceOrder =
+      order === "source"
+        ? timestamp(b.publishedAt) - timestamp(a.publishedAt)
+        : 0;
+    return sourceOrder || completionTime(b) - completionTime(a);
+  });
 }

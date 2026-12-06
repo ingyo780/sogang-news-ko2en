@@ -12,6 +12,47 @@ function page(content: string) {
 }
 
 describe('text links', () => {
+  it('offers a retry for unsupported elements and collects only readable text when confirmed', () => {
+    const html = page(
+      '<p>기사 본문</p><img src="https://outside.example/photo.jpg">' +
+        '<table><tr><td>제외할 표 내용</td></tr></table><video>제외할 동영상</video>' +
+        '<p><a href="https://outside.example/info">본문 안내</a></p>',
+    );
+    const extractor = new SogangArticleExtractor();
+    expect(() => extractor.extract(html, sourceUrl)).toThrow(
+      expect.objectContaining({
+        response: expect.objectContaining({
+          code: 'COLLECTION_TEXT_ONLY_AVAILABLE',
+        }),
+      }),
+    );
+    const article = extractor.extract(html, sourceUrl, true);
+    expect(article.images).toEqual([]);
+    expect(article.contentBlocks).toMatchObject([
+      { type: 'title', textKo: '제목', textEn: null },
+      { type: 'paragraph', textKo: '기사 본문', textEn: null },
+      { type: 'paragraph', textKo: '본문 안내', textEn: null },
+    ]);
+    expect(article.contentBlocks[2]).not.toHaveProperty('href');
+    expect(article.warnings).toContain('TEXT_ONLY_COLLECTION');
+  });
+
+  it('rejects a source with only media and a repeated page title in text mode', () => {
+    expect(() =>
+      new SogangArticleExtractor().extract(
+        page(
+          '<p>제목</p><table><tr><td>표 안의 내용</td></tr></table><img src="/dataview/board/58/photo.jpg">',
+        ),
+        sourceUrl,
+        true,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        response: expect.objectContaining({ code: 'TEXT_ONLY_NO_BODY' }),
+      }),
+    );
+  });
+
   it('regression 550506: skips editor-local images and preserves uploaded images, captions and paragraphs', () => {
     const { contentBlocks, images, warnings } =
       new SogangArticleExtractor().extract(
@@ -53,7 +94,13 @@ describe('text links', () => {
         page('<p>본문</p><img src="javascript:alert(1)">'),
         sourceUrl,
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        response: expect.objectContaining({
+          code: 'COLLECTION_TEXT_ONLY_AVAILABLE',
+        }),
+      }),
+    );
   });
   it('keeps the address of a paragraph that is entirely one link', () => {
     const { contentBlocks, warnings } = new SogangArticleExtractor().extract(

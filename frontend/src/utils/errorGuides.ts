@@ -85,7 +85,23 @@ register(
   ["INVALID_ARTICLE_URL", "SOURCE_URL_NOT_ALLOWED", "ARTICLE_SOURCE_NOT_FOUND"],
   guide(
     "기사 주소를 확인해 주세요",
-    "원문 페이지가 열리는지 확인하고 해당 기사의 상세 주소를 입력하세요.",
+    "접근할 수 있는 서강대 원문 상세 주소를 입력하세요. 원문을 열 수 없으면 텍스트만 수집해도 가져올 수 없습니다.",
+  ),
+);
+register(
+  ["COLLECTION_TEXT_ONLY_AVAILABLE"],
+  guide(
+    "일부 요소를 수집할 수 없습니다",
+    "텍스트만 수집을 선택하면 이미지·표·동영상과 링크 주소를 제외하고 제목과 본문을 가져옵니다.",
+    "retry",
+    "수집 다시 시도",
+  ),
+);
+register(
+  ["TEXT_ONLY_NO_BODY", "TEXT_ONLY_SOURCE_UNAVAILABLE"],
+  guide(
+    "텍스트만 수집하지 못했습니다",
+    "원문에 접근할 수 있고 번역할 본문이 있는지 확인하세요. 원문을 수정할 수 없다면 이 기사는 수집에서 제외해 주세요.",
   ),
 );
 register(

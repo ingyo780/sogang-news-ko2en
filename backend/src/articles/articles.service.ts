@@ -22,6 +22,7 @@ import { toReviewIssues } from './validation/review-issues.validator.js';
 import {
   articleSegments,
   readArticleReview,
+  reviewIssueDisplayReason,
 } from '../review/review-metadata.js';
 
 const articleSelect = {
@@ -69,13 +70,11 @@ function toArticle(
       message: '저장된 기사 구조를 확인해 주세요.',
     });
   }
-  const review = readArticleReview(
-    record.reviewIssues,
-    articleSegments({
-      contentBlocks: record.contentBlocks,
-      images: record.images,
-    }),
-  );
+  const segments = articleSegments({
+    contentBlocks: record.contentBlocks,
+    images: record.images,
+  });
+  const review = readArticleReview(record.reviewIssues, segments);
   return {
     id: record.id,
     sourceUrl: record.sourceUrl,
@@ -101,7 +100,14 @@ function toArticle(
     translationProvider: record.translationProvider,
     translationModel: record.translationModel,
     translatedAt: record.translatedAt?.toISOString() ?? null,
-    reviewIssues: review.issues,
+    reviewIssues: review.issues.map((issue) => ({
+      ...issue,
+      reason: reviewIssueDisplayReason(
+        issue,
+        review.entities.find((entity) => entity.id === issue.entityId),
+        segments,
+      ),
+    })),
     reviewEntities: review.entities,
   };
 }

@@ -4,6 +4,7 @@ import { collectArticle, getArticle, summarizeArticle } from "../api/articles";
 import CollectionHistoryDialog from "../components/CollectionHistoryDialog";
 import ErrorNotice from "../components/ErrorNotice";
 import RestoreDialog from "../components/RestoreDialog";
+import TextOnlyCollectionDialog from "../components/TextOnlyCollectionDialog";
 import { ApiError, asApiError } from "../utils/apiError";
 import {
   loadLastWorkspace,
@@ -59,6 +60,7 @@ function MainPage() {
   const [restoreTick, setRestoreTick] = useState(0);
   const [storageFailed, setStorageFailed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [textOnlyUrl, setTextOnlyUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const [errorContext, setErrorContext] = useState<"collection" | "history">(
@@ -243,17 +245,26 @@ function MainPage() {
   async function handleCollect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (collecting.current || mode !== "url") return;
-    setError(null);
-    setErrorContext("collection");
-    setNotice("");
-    setHighlightedId(null);
     let normalized: string;
     try {
       normalized = normalizeArticleUrl(url);
     } catch (error) {
+      setErrorContext("collection");
+      setNotice("");
+      setHighlightedId(null);
       setError(new ApiError("INVALID_ARTICLE_URL", (error as Error).message));
       return;
     }
+    await collectUrl(normalized);
+  }
+
+  async function collectUrl(normalized: string, textOnly = false) {
+    if (collecting.current) return;
+    setTextOnlyUrl(null);
+    setError(null);
+    setErrorContext("collection");
+    setNotice("");
+    setHighlightedId(null);
     // 가져오기를 누르면 기사 수집 묶음을 접고, 오류가 나면 다시 펼쳐 보여준다.
     setCollectionOpen(false);
     const existing = articles.find(
@@ -266,19 +277,24 @@ function MainPage() {
     collecting.current = true;
     setLoading(true);
     try {
-      const article = await collectArticle(normalized);
+      const article = await collectArticle(normalized, textOnly);
       addToWorkspace([article]);
       setHighlightedId(article.id);
       setNotice(
         (article.collectionOrigin === "database"
           ? "이미 추출된 기사입니다. DB에 저장된 기사와 현재 작업 상태를 불러왔습니다."
-          : "새 기사를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다.") +
+          : textOnly
+            ? "제목과 본문 텍스트를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다."
+            : "새 기사를 작업 목록에 추가했습니다. 바로 번역을 시작할 수 있습니다.") +
           (hidePublished && isPublished(article)
             ? " 게시 완료된 기사라 목록에서 숨겨져 있습니다."
             : ""),
       );
     } catch (error) {
-      setError(asApiError(error));
+      const failure = asApiError(error);
+      setError(failure);
+      if (!textOnly && failure.code === "COLLECTION_TEXT_ONLY_AVAILABLE")
+        setTextOnlyUrl(normalized);
       setCollectionOpen(true);
     } finally {
       collecting.current = false;
@@ -481,6 +497,12 @@ function MainPage() {
           }
         />
       </div>
+      {textOnlyUrl && (
+        <TextOnlyCollectionDialog
+          onClose={() => setTextOnlyUrl(null)}
+          onConfirm={() => void collectUrl(textOnlyUrl, true)}
+        />
+      )}
       {historyOpen && (
         <CollectionHistoryDialog
           existingIds={workspace.ids}

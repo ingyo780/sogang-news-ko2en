@@ -51,6 +51,7 @@ import {
   mapConcurrent,
   readTranslationSelection,
   readTranslationSettings,
+  translationWorkArticles,
   withLastTranslationSelection,
 } from "../utils/translationSelection";
 
@@ -97,15 +98,17 @@ export default function TranslationWorkspacePage() {
   const source = useMemo(() => withLastTranslationSelection(params), [params]);
   const ids = useMemo(() => readTranslationSelection(source), [source]);
   const autoStart = params.get("start") === "1";
+  const directArticle = !autoStart && params.has("ids") && ids.length === 1;
   const selectionSettings = useMemo(
     () => readTranslationSettings(source),
     [source],
   );
   return (
     <TranslationWorkspace
-      key={`${ids.join(",")}:${autoStart}`}
+      key={`${ids.join(",")}:${autoStart}:${directArticle}`}
       ids={ids}
       autoStart={autoStart}
+      directArticle={directArticle}
       selectionSettings={selectionSettings}
     />
   );
@@ -114,14 +117,16 @@ export default function TranslationWorkspacePage() {
 function TranslationWorkspace({
   ids,
   autoStart,
+  directArticle,
   selectionSettings,
 }: {
   ids: string[];
   autoStart: boolean;
+  directArticle: boolean;
   selectionSettings: import("../api/articles").TranslationSnapshot;
 }) {
   const [articles, setArticles] = useState<Article[]>([]);
-  const [activeId, setActiveId] = useState("");
+  const [selectedId, setActiveId] = useState("");
   const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
   const [config, setConfig] = useState<TranslationConfiguration | null>(null);
   const [loading, setLoading] = useState(true);
@@ -351,7 +356,12 @@ function TranslationWorkspace({
     };
   }, [pollingIds, busyLabel, updateArticle]);
 
-  const article = articles.find((item) => item.id === activeId);
+  const workArticles = translationWorkArticles(articles, directArticle);
+  const visibleArticles = filterCategory(workArticles, categoryFilter);
+  const article =
+    visibleArticles.find((item) => item.id === selectedId) ??
+    visibleArticles[0];
+  const activeId = article?.id ?? "";
   const draft = article ? drafts[article.id] || createDraft(article) : null;
   const working = article && draft ? draftArticle(article, draft) : null;
   const items = working ? reviewItems(working) : [];
@@ -446,7 +456,6 @@ function TranslationWorkspace({
     ...pendingEdits.captions.map((edit) => `image:${edit.imageId}`),
   ]);
   const busy = !!busyLabel;
-  const visibleArticles = filterCategory(articles, categoryFilter);
   const index = visibleArticles.findIndex((item) => item.id === activeId);
   const approved = visibleArticles.filter((item) => item.status === "APPROVED");
   const publishTargets =
@@ -511,7 +520,12 @@ function TranslationWorkspace({
       openEditor(check.key);
     } else void refreshCurrent();
   }
-  function switchArticle(id: string) {
+  function switchArticle(id: string, category = categoryFilter) {
+    if (
+      id &&
+      !filterCategory(workArticles, category).some((item) => item.id === id)
+    )
+      setCategoryFilter("ALL");
     setCategoryOpen(false);
     setSourceDateOpen(false);
     setCategoryError(null);
@@ -683,9 +697,13 @@ function TranslationWorkspace({
     const latestStatus = new Map<string, Article["status"]>();
     for (const target of publishTargets) {
       try {
-        await publishArticle(target.id);
+        const job = await publishArticle(target.id);
         succeeded++;
         requested.add(target.id);
+        updateArticle({
+          ...target,
+          status: job.state === "PUBLISHED" ? "PUBLISHED" : "PUBLISHING",
+        });
       } catch (error) {
         failures.push({
           id: target.id,
@@ -712,10 +730,10 @@ function TranslationWorkspace({
         latestStatus.get(item.id) ?? item.status,
       );
     const current = articles.findIndex((item) => item.id === activeId);
-    const next = [
-      ...articles.slice(current + 1),
-      ...articles.slice(0, current + 1),
-    ].find((item) => !published(item));
+    const next = translationWorkArticles(
+      [...articles.slice(current + 1), ...articles.slice(0, current + 1)],
+      directArticle,
+    ).find((item) => !published(item));
     if (!next) {
       // 작업 목록의 기사를 모두 게시했으면 번역 목록을 비우고 게시 현황으로 이동한다.
       clearLastTranslationSelection();
@@ -896,14 +914,14 @@ function TranslationWorkspace({
       <div className="workspace-toolbar">
         <CategoryTabs
           asSelect
-          articles={articles}
+          articles={workArticles}
           value={categoryFilter}
           disabled={busy}
           onChange={(value) => {
             setCategoryFilter(value);
-            const visible = filterCategory(articles, value);
+            const visible = filterCategory(workArticles, value);
             if (!visible.some((item) => item.id === activeId))
-              switchArticle(visible[0]?.id ?? "");
+              switchArticle(visible[0]?.id ?? "", value);
           }}
         />
         <section className="article-switcher" aria-label="기사 선택">
@@ -965,27 +983,40 @@ function TranslationWorkspace({
       )}
       {!!publicationErrors.length && (
         <ul className="publication-errors">
-          {publicationErrors.map((failure) => (
-            <li key={failure.id}>
-              <strong>{failure.title}</strong>
-              <ErrorNotice
-                error={failure.error}
-                context="publication"
-                articleId={failure.id}
-                onCategory={() => openCategory(failure.id)}
-                onSourceDate={() => {
-                  switchArticle(failure.id);
-                  setSourceDateOpen(true);
-                }}
-                onReview={() => switchArticle(failure.id)}
-                onRefresh={() => {
-                  void getArticle(failure.id)
-                    .then(updateArticle)
-                    .catch((error) => setError(asApiError(error)));
-                }}
-              />
-            </li>
-          ))}
+          {publicationErrors.map((failure) => {
+            const inWorkspace = workArticles.some(
+              (item) => item.id === failure.id,
+            );
+            return (
+              <li key={failure.id}>
+                <strong>{failure.title}</strong>
+                <ErrorNotice
+                  error={failure.error}
+                  context="publication"
+                  articleId={failure.id}
+                  onCategory={
+                    inWorkspace ? () => openCategory(failure.id) : undefined
+                  }
+                  onSourceDate={
+                    inWorkspace
+                      ? () => {
+                          switchArticle(failure.id);
+                          setSourceDateOpen(true);
+                        }
+                      : undefined
+                  }
+                  onReview={
+                    inWorkspace ? () => switchArticle(failure.id) : undefined
+                  }
+                  onRefresh={() => {
+                    void getArticle(failure.id)
+                      .then(updateArticle)
+                      .catch((error) => setError(asApiError(error)));
+                  }}
+                />
+              </li>
+            );
+          })}
         </ul>
       )}
       {notice && (

@@ -1,3 +1,18 @@
+import type { ArticleStatus } from "../types";
+
+export function translationWorkArticles<T extends { status: ArticleStatus }>(
+  articles: T[],
+  directArticle: boolean,
+): T[] {
+  if (directArticle) return articles;
+  return articles.filter(
+    ({ status }) =>
+      !["PUBLISHING", "PUBLISHED", "UPLOAD_FAILED", "UPLOAD_UNKNOWN"].includes(
+        status,
+      ),
+  );
+}
+
 const prefix = "sogang.translation-selection.";
 // 수집 화면에서 마지막으로 '번역·승인 시작'한 선택 (이번 세션에만 유지)
 const lastSelectionKey = "sogang.session.translation-selection.last.v1";

@@ -40,7 +40,11 @@ interface Context {
 
 @Injectable()
 export class SogangArticleExtractor {
-  extract(html: Buffer | string, sourceUrl: string): ExtractedArticle {
+  extract(
+    html: Buffer | string,
+    sourceUrl: string,
+    textOnly = false,
+  ): ExtractedArticle {
     const $ =
       typeof html === 'string' ? load(html) : load(html.toString('utf8'));
     const serialized = $('script#__NUXT_DATA__').text();
@@ -89,6 +93,7 @@ export class SogangArticleExtractor {
       source.title,
       sourceUrl,
       warnings,
+      textOnly,
     );
     const registeredAt =
       typeof source.regDate === 'string' ? source.regDate : null;
@@ -125,14 +130,18 @@ export class SogangArticleExtractor {
     sourceTitle: string,
     sourceUrl: string,
     warnings: string[],
+    textOnly: boolean,
   ) {
     const $ = load(html, null, false);
-    if ($('table, iframe, video, audio').length)
-      throw new BadGatewayException({
-        code: 'SOURCE_STRUCTURE_UNSUPPORTED',
-        message:
-          '표·동영상이 포함된 기사는 현재 자동 수집을 지원하지 않습니다.',
-      });
+    if (textOnly) {
+      $(
+        'table, iframe, video, audio, object, embed, canvas, picture, img, svg, template',
+      ).remove();
+      warnings.push('TEXT_ONLY_COLLECTION');
+    } else if ($('table, iframe, video, audio').length)
+      throw this.mediaUnsupported(
+        '표·동영상 등이 포함되어 일반 수집을 완료할 수 없습니다.',
+      );
     $('script, style, noscript').remove();
     const segments: Segment[] = [];
     let text = '';
@@ -215,8 +224,9 @@ export class SogangArticleExtractor {
         fontSize: size
           ? Number(size[1]) * (size[2].toLowerCase() === 'pt' ? 4 / 3 : 1)
           : parent.fontSize,
-        href:
-          node.name === 'a'
+        href: textOnly
+          ? null
+          : node.name === 'a'
             ? resolveArticleLink(node.attribs.href, sourceUrl)
             : parent.href,
       };
@@ -226,7 +236,8 @@ export class SogangArticleExtractor {
       }
       if (node.name === 'img') {
         const src = node.attribs.src || node.attribs['data-src'];
-        if (!src) throw this.unsupported();
+        if (!src)
+          throw this.mediaUnsupported('기사의 이미지 주소를 찾을 수 없습니다.');
         // Some editor exports retain the author's temporary local image next
         // to its uploaded copy. It cannot be downloaded by any site visitor.
         if (/^\s*file:/iu.test(src)) {
@@ -235,8 +246,18 @@ export class SogangArticleExtractor {
         }
         flush();
         const resolved = resolveArticleLink(src, sourceUrl);
-        if (!resolved) throw this.unsupported();
-        const address = allowedSourceUrl(resolved, 'image').toString();
+        if (!resolved)
+          throw this.mediaUnsupported(
+            '기사 이미지가 지원하지 않는 주소를 사용합니다.',
+          );
+        let address: string;
+        try {
+          address = allowedSourceUrl(resolved, 'image').toString();
+        } catch {
+          throw this.mediaUnsupported(
+            '기사 이미지가 지원하지 않는 주소를 사용합니다.',
+          );
+        }
         segments.push({
           type: 'image',
           image: {
@@ -345,12 +366,27 @@ export class SogangArticleExtractor {
         ...(segment.href ? { href: segment.href } : {}),
       });
     }
-    if (
-      !isContentBlocks(contentBlocks) ||
-      !contentBlocks.some((block) => block.type === 'paragraph') ||
-      images.length > 30
-    )
+    if (images.length > 30)
+      throw this.mediaUnsupported(
+        '기사 이미지가 지원하는 개수(30장)를 초과했습니다.',
+      );
+    const hasBody = contentBlocks.some(
+      (block) =>
+        block.type === 'paragraph' &&
+        (!textOnly ||
+          (/\p{L}|\p{N}/u.test(block.textKo) &&
+            normalized(block.textKo) !== normalized(sourceTitle))),
+    );
+    if (!hasBody) {
+      if (textOnly)
+        throw new BadGatewayException({
+          code: 'TEXT_ONLY_NO_BODY',
+          message:
+            '이미지·표·동영상 등을 제외하니 번역할 본문 텍스트가 없습니다.',
+        });
       throw this.unsupported();
+    }
+    if (!isContentBlocks(contentBlocks)) throw this.unsupported();
     return { contentBlocks, images };
   }
 
@@ -385,6 +421,13 @@ export class SogangArticleExtractor {
     return new BadGatewayException({
       code: 'SOURCE_STRUCTURE_UNSUPPORTED',
       message: '기사 구조를 자동으로 추출할 수 없습니다. 원문을 확인해 주세요.',
+    });
+  }
+
+  private mediaUnsupported(message: string) {
+    return new BadGatewayException({
+      code: 'COLLECTION_TEXT_ONLY_AVAILABLE',
+      message,
     });
   }
 }

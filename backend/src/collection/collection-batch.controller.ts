@@ -12,6 +12,7 @@ import { CollectionBatchService } from './collection-batch.service.js';
 import {
   CreateCollectionBatchDto,
   ListCollectionItemsDto,
+  RetryCollectionBatchDto,
   SelectCollectionItemsDto,
 } from './dto/collection-batch.dto.js';
 @Controller('collection/batches')
@@ -42,7 +43,8 @@ export class CollectionBatchController {
   }
   @Post(':id/retry') @HttpCode(202) retry(
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input?: RetryCollectionBatchDto,
   ) {
-    return this.batches.retry(id);
+    return this.batches.retry(id, input?.textOnly);
   }
 }

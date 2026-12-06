@@ -192,6 +192,8 @@ describe('organization mentions in research articles', () => {
     '박사학위와 수학적 모델, 물리학적 특성 및 생명과학 연구',
     '화학과학의 발전과 화학 부작용을 연구했다.',
     '화학(chemistry)은 물질을 연구하는 학문이다.',
+    '화학과 물리학의 원리를 활용했다.',
+    '부산대 컴공 교수 연구팀이 참여했다.',
     '연구 분야(화학)를 소개했다.',
   ])('does not treat subject words as departments: %s', (text) => {
     expect(matchingOrgUnits(text, ORG_UNITS)).toEqual([]);

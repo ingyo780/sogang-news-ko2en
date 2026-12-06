@@ -10,6 +10,7 @@ import type { CollectedArticle, CollectionBatch } from "../types";
 import { asApiError } from "../utils/apiError";
 import type { ApiError } from "../utils/apiError";
 import ErrorNotice from "./ErrorNotice";
+import TextOnlyCollectionDialog from "./TextOnlyCollectionDialog";
 
 // 이번 세션에만 유지 (새로고침하면 이어서 표시, 재시작하면 빈 상태로 시작)
 const storageKey = "sogang.session.collection-batch.v1";
@@ -55,6 +56,7 @@ export default function PeriodCollectionPanel({
   const [job, setJob] = useState<CollectionBatch | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [retryDialog, setRetryDialog] = useState(false);
   const [tick, setTick] = useState(0);
   const submitted = useRef(false);
   const pendingSubmission = useRef<SavedInput | null>(null);
@@ -144,6 +146,27 @@ export default function PeriodCollectionPanel({
       setJob(value);
       setInput(next);
       pendingSubmission.current = null;
+    } catch (cause) {
+      setError(asApiError(cause));
+    } finally {
+      submitted.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function retry(textOnly = false) {
+    if (!job || !input || submitted.current) return;
+    submitted.current = true;
+    setRetryDialog(false);
+    setSubmitting(true);
+    setError(null);
+    try {
+      const value = await controlCollectionBatch(job.id, "retry", { textOnly });
+      const next = { ...input, delivered: false };
+      delivered.current = "";
+      remember(next);
+      setJob(value);
+      setInput(next);
     } catch (cause) {
       setError(asApiError(cause));
     } finally {
@@ -246,21 +269,20 @@ export default function PeriodCollectionPanel({
           type="button"
           disabled={submitting}
           onClick={() => {
-            setSubmitting(true);
-            void controlCollectionBatch(job.id, "retry")
-              .then((value) => {
-                const next = { ...input!, delivered: false };
-                delivered.current = "";
-                remember(next);
-                setJob(value);
-                setInput(next);
-              })
-              .catch((cause) => setError(asApiError(cause)))
-              .finally(() => setSubmitting(false));
+            if (job.items.some((item) => item.canCollectTextOnly))
+              setRetryDialog(true);
+            else void retry();
           }}
         >
           미완료 기사 다시 수집
         </button>
+      )}
+      {retryDialog && (
+        <TextOnlyCollectionDialog
+          onClose={() => setRetryDialog(false)}
+          onConfirm={() => void retry(true)}
+          onRetry={() => void retry()}
+        />
       )}
     </div>
   );

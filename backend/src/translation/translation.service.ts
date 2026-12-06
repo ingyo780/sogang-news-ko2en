@@ -12,7 +12,11 @@ import {
   buildTranslationReview,
 } from '../review/review-metadata.js';
 import { storeReviewMetadata } from '../articles/validation/review-issues.validator.js';
-import { matchingOrgUnits } from '../review/entity-operations.js';
+import {
+  matchingOrgUnits,
+  nameSpans,
+  normalizeName,
+} from '../review/entity-operations.js';
 import {
   organizationGlossary,
   officialOrganization,
@@ -35,20 +39,6 @@ const CAPTION_PREFIX = 'image:';
 // 기사에 실제로 나오는 부서만 직제기구표에서 고른다
 function pickOrgUnits(texts: string[]): GlossaryEntry[] {
   return organizationGlossary(texts);
-}
-
-// 영문은 대소문자, 띄어쓰기, 굽은 따옴표 차이를 무시하고 비교한다
-function normalizeEn(text: string): string {
-  return text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s/g, '');
-}
-
-// 긴 이름부터 찾아야 "미디어커뮤니케이션대학원" 안의 "커뮤니케이션대학"을 따로 세지 않는다
-// 원문에 나온 부서명의 공식 영문명이 번역문에 그대로 들어갔는지 점검해서 빠진 것을 돌려준다
-function missingOrgUnits(textKo: string, textEn: string): GlossaryEntry[] {
-  const english = normalizeEn(textEn);
-  return matchingOrgUnits(textKo, ORG_UNITS).filter(
-    (unit) => !english.includes(normalizeEn(unit.en)),
-  );
 }
 
 @Injectable()
@@ -174,22 +164,18 @@ export class TranslationService {
       // [확인 필요]를 어느 문단·캡션의 것인지와 함께 저장한다
       // 1) 코드가 점검한 직제기구표 명칭 누락  2) AI가 표시한 불확실한 이름
       const textKo = new Map(items.map((item) => [item.id, item.textKo]));
-      const officialChecks = result.flatMap((item) =>
-        missingOrgUnits(textKo.get(item.id) ?? '', item.textEn)
-          .filter((unit) => {
-            const chosen = glossary.find((entry) => entry.ko === unit.ko);
-            return (
-              !chosen ||
-              !normalizeEn(item.textEn).includes(normalizeEn(chosen.en))
-            );
-          })
+      const officialChecks = result.flatMap((item) => {
+        const english = normalizeName(item.textEn);
+        return matchingOrgUnits(textKo.get(item.id) ?? '', ORG_UNITS)
+          .map((unit) => glossary.find((entry) => entry.ko === unit.ko) ?? unit)
+          .filter((unit) => !nameSpans(english, normalizeName(unit.en)).length)
           .map((unit) => ({
             key: item.id.startsWith(CAPTION_PREFIX)
               ? item.id
               : `text:${item.id}`,
-            unit: glossary.find((entry) => entry.ko === unit.ko) ?? unit,
-          })),
-      );
+            unit,
+          }));
+      });
       const review = buildTranslationReview(
         result,
         glossary,

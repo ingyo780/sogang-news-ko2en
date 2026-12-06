@@ -12,7 +12,7 @@ export class CollectionController {
     @Body() input: CollectArticleDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.collection.collect(input.url);
+    const result = await this.collection.collect(input.url, input.textOnly);
     response.status(result.created ? 201 : 200);
     return {
       ...result.article,
