@@ -86,7 +86,7 @@ try {
             provider === 'openai'
               ? 'gpt-6.2-sol'
               : provider === 'gemini'
-                ? 'gemini-2.5-flash'
+                ? 'gemini-4-hydrogen'
                 : 'claude-sonnet-5-5',
           label: 'Fixture model',
         },

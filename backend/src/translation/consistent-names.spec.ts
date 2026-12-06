@@ -23,6 +23,58 @@ const mention = (
 });
 
 describe('consistent article-wide translated names', () => {
+  it('does not transfer an editor-confirmed name to another person with the same model key', () => {
+    const previous: ReviewEntity[] = [
+      {
+        id: 'previous-person',
+        identity: 'park',
+        kind: 'person',
+        source: '박준우',
+        canonicalEn: 'Junwoo Park',
+        confirmed: true,
+        occurrences: [],
+      },
+    ];
+    const textEn = 'Min-geun Choi met the team.';
+    const textKo = '최민근이 팀을 만났다.';
+    const result = consistentTranslationNames(
+      [
+        {
+          id: 'title',
+          textEn,
+          issues: [],
+          entities: [mention('Min-geun Choi', { source: '최민근' })],
+        },
+      ],
+      [{ id: 'title', textKo }],
+      [],
+      previous,
+    );
+    expect(result[0].textEn).toBe(textEn);
+    const review = buildTranslationReview(
+      result,
+      [],
+      [],
+      previous,
+      [],
+      [{ key: 'text:title', ko: textKo, en: textEn }],
+    );
+    expect(review.entities).toMatchObject([
+      { source: '최민근', confirmed: false, canonicalEn: null },
+    ]);
+    expect(review.entities[0].id).not.toBe('previous-person');
+  });
+  it('keeps a repeated department label ambiguous when both universities occur in the same passage', () => {
+    expect(
+      officialOrganization(
+        '교무팀',
+        '서강대학교 교무팀과 서울대 교무팀이 만났다.',
+      ),
+    ).toBeUndefined();
+    expect(officialOrganization('교무팀', '서강대학교 교무팀 안내')?.ko).toBe(
+      '교무팀',
+    );
+  });
   it('standardizes title, repeated body names and caption while retaining possessives, titles and aliases', () => {
     const items: TranslatedItem[] = [
       {

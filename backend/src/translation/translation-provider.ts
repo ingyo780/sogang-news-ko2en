@@ -180,10 +180,13 @@ export function providerError(
   throw new BadGatewayException({ code, message });
 }
 
-export function incomplete(): never {
+export function incomplete(outputLimit = false): never {
   throw new BadGatewayException({
     code: 'TRANSLATION_INCOMPLETE',
-    message: '모델 응답이 끝까지 오지 않았거나 번역 요청이 거절되었습니다.',
+    ...(outputLimit ? { outputLimit: true } : {}),
+    message: outputLimit
+      ? '모델 출력 한도에 도달해 번역문을 끝까지 받지 못했습니다.'
+      : '모델 응답이 끝까지 오지 않았거나 번역 요청이 거절되었습니다.',
   });
 }
 
@@ -237,17 +240,24 @@ export class TranslationProviders {
         .map(([key, value]) => [key, Number(value)]),
     );
     // Never persist keys, prompts, generated text or upstream error bodies.
-    await this.prisma.translationUsage.create({
-      data: {
-        accountId: context.accountId,
-        articleId: context.articleId,
-        credentialId: context.credentialId,
-        provider: context.provider,
-        model: context.model,
-        httpStatus,
-        tokens,
-      },
-    });
+    try {
+      await this.prisma.translationUsage.create({
+        data: {
+          accountId: context.accountId,
+          articleId: context.articleId,
+          credentialId: context.credentialId,
+          provider: context.provider,
+          model: context.model,
+          httpStatus,
+          tokens,
+        },
+      });
+    } catch {
+      // Do not replace a valid response or the provider's actual error.
+      this.logger.warn(
+        `Could not record translation usage: provider=${context.provider} status=${httpStatus}`,
+      );
+    }
   }
 
   private async json(
@@ -452,6 +462,10 @@ export class TranslationProviders {
         await this.recordUsage(context, 200, response.usage);
         if (response.status === 'completed' && response.output_text)
           return response.output_text;
+        if (response.status === 'incomplete')
+          return incomplete(
+            response.incomplete_details?.reason === 'max_output_tokens',
+          );
       } catch (error) {
         if (
           error instanceof Error &&
@@ -489,7 +503,8 @@ export class TranslationProviders {
         context,
       );
       const candidate = response?.candidates?.[0];
-      if (candidate?.finishReason !== 'STOP') return incomplete();
+      if (candidate?.finishReason !== 'STOP')
+        return incomplete(candidate?.finishReason === 'MAX_TOKENS');
       const parts = candidate.content?.parts;
       const text = Array.isArray(parts)
         ? parts
@@ -517,7 +532,8 @@ export class TranslationProviders {
       model,
       context,
     );
-    if (response?.stop_reason !== 'end_turn') return incomplete();
+    if (response?.stop_reason !== 'end_turn')
+      return incomplete(response?.stop_reason === 'max_tokens');
     const text = Array.isArray(response.content)
       ? response.content
           .filter(

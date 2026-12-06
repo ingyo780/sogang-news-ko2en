@@ -1,10 +1,11 @@
 import { ORG_UNITS } from './org-units.js';
 import {
   matchingOrgUnits,
+  matchingOrgUnitMentions,
   ORG_UNIT_ALIASES,
-  isOtherUniversity,
 } from '../review/entity-operations.js';
-import type { GlossaryEntry } from './llm.client.js';
+import type { ReviewEntity } from '../articles/article.types.js';
+import type { GlossaryEntry, TranslatedEntity } from './llm.client.js';
 
 const normalize = (text: string) => text.replace(/[\s.·∙・‧]/g, '');
 
@@ -13,11 +14,6 @@ export function officialOrganization(
   context?: string,
 ): GlossaryEntry | undefined {
   const name = normalize(source);
-  if (context !== undefined) {
-    const offset = context.indexOf(source);
-    if (offset >= 0 && isOtherUniversity(context.slice(0, offset)))
-      return undefined;
-  }
   const alias = ORG_UNIT_ALIASES[name];
   const unit = ORG_UNITS.find((candidate) => {
     const official = normalize(candidate.ko);
@@ -30,12 +26,46 @@ export function officialOrganization(
         ))
     );
   });
-  if (
-    !unit ||
-    (context !== undefined && !matchingOrgUnits(context, [unit]).length)
-  )
-    return undefined;
+  if (!unit || context === undefined) return unit;
+  const spans = matchingOrgUnitMentions(context, [unit]);
+  const first = context.indexOf(source);
+  if (first < 0) return undefined;
+  // The same surface name may refer to Sogang in one place and another
+  // university in another. A model record without a source offset cannot disambiguate it.
+  for (
+    let offset = first;
+    offset >= 0;
+    offset = context.indexOf(source, offset + source.length)
+  ) {
+    if (
+      !spans.some(
+        (span) => span.start <= offset && span.end >= offset + source.length,
+      )
+    )
+      return undefined;
+  }
   return unit;
+}
+
+export function matchesPreviousEntity(
+  previous: ReviewEntity,
+  mention: TranslatedEntity,
+) {
+  if (previous.kind !== mention.kind) return false;
+  if (mention.canonicalSource) {
+    if (previous.officialSource)
+      return previous.officialSource === mention.canonicalSource;
+    // Older review entries may have no chart marker. Without occurrence data,
+    // match only a chart alias. With occurrence data use the stored chart marker.
+    return (
+      previous.occurrences.length === 0 &&
+      officialOrganization(previous.source)?.ko === mention.canonicalSource
+    );
+  }
+  return (
+    !(mention.canonicalSource === null && previous.officialSource) &&
+    normalize(previous.source) === normalize(mention.source)
+  );
 }
 
 export function organizationGlossary(texts: string[]): GlossaryEntry[] {

@@ -13,6 +13,7 @@ import type {
 } from './llm.client.js';
 import {
   academicOrganization,
+  matchesPreviousEntity,
   officialOrganization,
 } from './organization-names.js';
 import { ORG_UNITS } from './org-units.js';
@@ -121,7 +122,10 @@ export function consistentTranslationNames(
       ];
       const preferred =
         previous.find(
-          (entity) => entity.identity === mention.entityKey && entity.confirmed,
+          (entity) =>
+            entity.identity === mention.entityKey &&
+            entity.confirmed &&
+            matchesPreviousEntity(entity, mention),
         )?.canonicalEn ?? glossary.find((entry) => entry.ko === unit.ko)?.en;
       const fullPreferred =
         preferred &&

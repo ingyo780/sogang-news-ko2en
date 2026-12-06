@@ -38,6 +38,12 @@ const texts = {
     'International students take part in the exchange event.',
   ],
 };
+const wireIds = new Map(
+  Object.keys(texts).map((id, index) => [
+    `${id.startsWith('image:') ? 'image:' : 'i'}${index + 1}`,
+    id,
+  ]),
+);
 const entity = (key, kind, source, translation) => ({
   entityKey: key,
   kind,
@@ -159,9 +165,13 @@ try {
         !JSON.stringify(body.output_config.format.schema).includes('"minimum"'),
       );
       const payload = JSON.parse(body.messages[0].content);
-      assert.equal(payload.items.length, Object.keys(texts).length);
+      const expectedSize =
+        mode === 'truncated' && modeCalls === 1
+          ? Math.ceil(wireIds.size / 2)
+          : wireIds.size;
+      assert.equal(payload.items.length, expectedSize);
       for (const item of payload.items)
-        assert.equal(item.textKo, texts[item.id]?.[0]);
+        assert.equal(item.textKo, texts[wireIds.get(item.id)]?.[0]);
       modeCalls++;
       messageRequests++;
       if (mode === 'timeout') {
@@ -189,23 +199,26 @@ try {
           },
         });
       }
-      const items = payload.items.map((item) => ({
-        id: item.id,
-        textEn: texts[item.id][1],
-        issues: [],
-        entities: ['title', 'body'].includes(item.id)
-          ? [
-              entity(
-                'sogang',
-                'organization',
-                '서강대학교',
-                'Sogang University',
-              ),
-            ]
-          : item.id === 'person'
-            ? [entity('kim', 'person', '김서강', 'Kim Seo-gang')]
-            : [],
-      }));
+      const items = payload.items.map((item) => {
+        const originalId = wireIds.get(item.id);
+        return {
+          id: item.id,
+          textEn: texts[originalId][1],
+          issues: [],
+          entities: ['title', 'body'].includes(originalId)
+            ? [
+                entity(
+                  'sogang',
+                  'organization',
+                  '서강대학교',
+                  'Sogang University',
+                ),
+              ]
+            : originalId === 'person'
+              ? [entity('kim', 'person', '김서강', 'Kim Seo-gang')]
+              : [],
+        };
+      });
       if (
         mode === 'overlap-always' ||
         (mode === 'overlap-once' && modeCalls === 1)
@@ -499,10 +512,10 @@ try {
       2,
       'ENTITY_SOURCE_MISMATCH',
     ],
-    ['unknown-id', 'TRANSLATION_INVALID_RESPONSE', 1, 'UNKNOWN_ITEM_ID'],
-    ['invalid-json', 'TRANSLATION_INVALID_RESPONSE', 1, 'INVALID_JSON'],
-    ['missing-item', 'TRANSLATION_INCOMPLETE', 1],
-    ['truncated', 'TRANSLATION_INCOMPLETE', 1],
+    ['unknown-id', 'TRANSLATION_INVALID_RESPONSE', 2, 'UNKNOWN_ITEM_ID'],
+    ['invalid-json', 'TRANSLATION_INVALID_RESPONSE', 2, 'INVALID_JSON'],
+    ['missing-item', 'TRANSLATION_INCOMPLETE', 2],
+    ['truncated', 'TRANSLATION_INCOMPLETE', 2],
     ['refusal', 'TRANSLATION_INCOMPLETE', 1],
     ['empty-envelope', 'TRANSLATION_INCOMPLETE', 1],
     ['http:401:authentication_error', 'TRANSLATION_INVALID_KEY', 1],

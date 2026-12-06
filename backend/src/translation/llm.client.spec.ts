@@ -44,7 +44,9 @@ function respond(value: unknown) {
     output_text: JSON.stringify(value),
   });
 }
-beforeEach(() => request.mockReset());
+beforeEach(() => {
+  request.mockReset();
+});
 
 describe('translation response validation', () => {
   const geminiContext = {
@@ -256,7 +258,7 @@ describe('translation response validation', () => {
     }
   });
   it('identifies malformed JSON without naming the wrong provider', async () => {
-    request.mockResolvedValueOnce({
+    request.mockResolvedValue({
       status: 'completed',
       output_text: '{bad-json',
     });
@@ -266,6 +268,98 @@ describe('translation response validation', () => {
         validationReason: 'INVALID_JSON',
         message: expect.stringContaining('GPT'),
       },
+    });
+  });
+  it('corrects a reused organization key across batches without discarding the accepted batch', async () => {
+    const source = Array.from({ length: 7 }, (_, index) => ({
+      id: `block-${index}`,
+      textKo: index < 6 ? '교무팀' : '발전홍보팀',
+    }));
+    const request = vi.fn(async (_context, _instructions, raw: string) => {
+      const payload = JSON.parse(raw);
+      return JSON.stringify({
+        items: payload.items.map(
+          ({ id, textKo }: { id: string; textKo: string }) => {
+            const textEn =
+              textKo === '교무팀'
+                ? 'Office of Academic Administration'
+                : 'Office of Public Affairs';
+            return {
+              id,
+              textEn,
+              issues: [],
+              entities: [
+                {
+                  entityKey: payload.responseCorrection
+                    ? 'public-affairs'
+                    : 'office',
+                  kind: 'organization',
+                  source: textKo,
+                  translation: textEn,
+                  occurrence: 0,
+                  role: 'name',
+                  reason: '',
+                },
+              ],
+            };
+          },
+        ),
+      });
+    });
+    const llm = new LlmClient({ request } as unknown as TranslationProviders);
+    const result = await llm.translate(source, [], '', [], geminiContext);
+    expect(result[0].entities?.[0].entityKey).toBe('office');
+    expect(result[6].entities?.[0].entityKey).toBe('public-affairs');
+    expect(JSON.parse(request.mock.calls[2][2]).responseCorrection.reason).toBe(
+      'ENTITY_IDENTITY_CONFLICT',
+    );
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+  it('recovers malformed OpenAI output without including it in the next request', async () => {
+    request.mockResolvedValueOnce({
+      status: 'completed',
+      output_text: '{bad-json',
+    });
+    respond({
+      items: [
+        { id: 'i1', textEn: 'Title', issues: [], entities: [] },
+        { id: 'i2', textEn: 'Body', issues: [], entities: [] },
+      ],
+    });
+    await expect(client().translate(items)).resolves.toMatchObject([
+      { id: 'title' },
+      { id: 'body' },
+    ]);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.parse(request.mock.calls[1][0].input).responseCorrection,
+    ).toEqual({ reason: 'INVALID_JSON' });
+  });
+  it('recovers from OpenAI max output tokens and preserves the original order', async () => {
+    request
+      .mockResolvedValueOnce({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+      })
+      .mockImplementation(async ({ input }) => ({
+        status: 'completed',
+        output_text: JSON.stringify({
+          items: JSON.parse(input).items.map(({ id }: { id: string }) => ({
+            id,
+            textEn: 'English',
+            issues: [],
+            entities: [],
+          })),
+        }),
+      }));
+    await expect(client().translate(items)).resolves.toMatchObject([
+      { id: 'title' },
+      { id: 'body' },
+    ]);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(request.mock.calls[2][0].input)).toMatchObject({
+      articleContext: [{ id: 'i1' }, { id: 'i2' }],
+      completedItems: [{ id: 'i1' }],
     });
   });
   it.each(['gemini', 'openai', 'claude'] as const)(

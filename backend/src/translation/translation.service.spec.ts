@@ -90,6 +90,88 @@ function setup() {
 }
 
 describe('article translation lifecycle', () => {
+  it('rejects an empty source without changing article state', async () => {
+    const { service, article, prisma, llm } = setup();
+    article.contentBlocks = [];
+    article.images[0].captionKo = ' ';
+    await expect(service.translateArticle(article.id)).rejects.toMatchObject({
+      response: { code: 'TRANSLATION_EMPTY_SOURCE' },
+    });
+    expect(prisma.article.updateMany).not.toHaveBeenCalled();
+    expect(llm.translate).not.toHaveBeenCalled();
+  });
+  it('recovers only abandoned translations and renews the lock of a live request', async () => {
+    vi.useFakeTimers();
+    const { service, article, prisma, llm } = setup();
+    try {
+      const now = new Date('2026-12-02T00:00:00Z');
+      vi.setSystemTime(now);
+      const pending =
+        Promise.withResolvers<Awaited<ReturnType<LlmClient['translate']>>>();
+      llm.translate.mockReturnValueOnce(pending.promise);
+      service.onModuleInit();
+      const running = service.translateArticle(article.id);
+      await vi.advanceTimersByTimeAsync(30_000);
+      pending.resolve([]);
+      await running;
+      expect(prisma.article.updateMany).toHaveBeenCalledWith({
+        where: {
+          status: 'TRANSLATING',
+          updatedAt: { lt: new Date(now.getTime() - 300_000) },
+        },
+        data: { status: 'TRANSLATION_FAILED' },
+      });
+      expect(prisma.article.updateMany).toHaveBeenCalledWith({
+        where: { id: article.id, status: 'TRANSLATING', updatedAt: now },
+        data: { updatedAt: new Date(now.getTime() + 30_000) },
+      });
+      expect(prisma.article.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: {
+            id: article.id,
+            status: 'TRANSLATING',
+            updatedAt: new Date(now.getTime() + 30_000),
+          },
+        }),
+      );
+    } finally {
+      service.onModuleDestroy();
+      vi.useRealTimers();
+    }
+  });
+  it('keeps a confirmed external university name out of the Sogang glossary', async () => {
+    const { service, article, llm } = setup();
+    const title = article.contentBlocks[0];
+    const body = article.contentBlocks[2];
+    if (title.type === 'image' || body.type === 'image')
+      throw new Error('Expected text blocks');
+    title.textKo = '서강대학교 교무팀 안내';
+    body.textKo = '서울대 교무팀에서 안내했다.';
+    article.reviewEntities = [
+      {
+        id: 'other',
+        identity: 'other',
+        kind: 'organization',
+        source: '교무팀',
+        canonicalEn: 'External Administrative Office',
+        confirmed: true,
+        occurrences: [
+          {
+            key: 'text:body',
+            start: 0,
+            end: 30,
+            text: 'External Administrative Office',
+            role: 'name',
+          },
+        ],
+      },
+    ];
+    await service.translateArticle(article.id);
+    expect(llm.translate.mock.calls[0][1]).toContainEqual({
+      ko: '교무팀',
+      en: 'Office of Academic Administration',
+    });
+  });
   it('passes the selected credentials through and records successful translation provenance', async () => {
     const { service, article, prisma, llm } = setup();
     const context = {

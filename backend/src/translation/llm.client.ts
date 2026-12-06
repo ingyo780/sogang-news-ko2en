@@ -12,6 +12,7 @@ import {
 import type { TranslationContext } from './translation-provider.js';
 import type { ReviewEntity } from '../articles/article.types.js';
 import { nameSpans } from '../review/entity-operations.js';
+import { officialOrganization } from './organization-names.js';
 
 // 번역할 조각 하나 (제목, 부제, 문단, 사진 설명)
 export interface TranslationItem {
@@ -63,7 +64,7 @@ const INSTRUCTIONS = [
   'For an unconfirmed official spelling, use one short Korean sentence in reason at its first article-wide appearance, stating the concrete uncertainty. The source and translation fields already carry the names; do not repeat them in reason. Use an empty reason for later occurrences and glossary/source-confirmed names.',
   'In issues, flag only concrete non-name uncertainties: number for source/translation number, date or unit discrepancies; meaning for suspected omitted/added facts, attribution, negation or award level; ambiguity for source ambiguity or unexplained abbreviations. Each issue needs category, source, translation and a concrete Korean reason.',
   'Do not duplicate entity spelling warnings in issues or flag style, common words or unsupported generic concerns. Do not invent facts or claim external verification. Use empty arrays when nothing qualifies.',
-  'If responseCorrection is provided, return all requested items again. For item ID errors start from items. If previousResponse is supplied, correct it while preserving accurate translations and checking each entity source, translation and zero-based occurrence.',
+  'If responseCorrection is provided, return all requested items again using their exact IDs. If previousResponse is supplied, preserve accurate translations and correct entity keys, sources, translations or zero-based occurrences as needed.',
 ].join('\n');
 
 // 답을 반드시 { items: [{ id, textEn, issues }] } 모양의 JSON으로 받기 위한 스키마
@@ -155,8 +156,18 @@ function resultSchema(items: TranslationItem[], gemini: boolean) {
   };
 }
 
-const idErrors = new Set(['UNKNOWN_ITEM_ID', 'DUPLICATE_ITEM_ID']);
 const reviewKey = (id: string) => (id.startsWith('image:') ? id : `text:${id}`);
+type EntityIdentity = { kind: TranslatedEntity['kind']; officialUnit?: string };
+function errorDetails(error: unknown) {
+  const body = error instanceof HttpException ? error.getResponse() : null;
+  return body && typeof body === 'object'
+    ? (body as {
+        code?: string;
+        validationReason?: string;
+        outputLimit?: boolean;
+      })
+    : undefined;
+}
 
 // 문자열만 들어 있는 배열인지 확인
 const isIssueArray = (value: unknown): value is (string | TranslationIssue)[] =>
@@ -237,71 +248,78 @@ export class LlmClient {
       else last.push(item);
     }
     const completed: TranslatedItem[] = [];
+    const identities = new Map<string, EntityIdentity>();
     let correctionsRemaining = 1;
-    for (const batch of batches) {
+    let canSplitTruncatedBatch = true;
+    for (let index = 0; index < batches.length;) {
+      const batch = batches[index];
       const reference =
         batches.length > 1
           ? { articleContext: wireItems, completedItems: completed }
           : undefined;
-      let outputText = await this.request(
-        context!,
-        batch,
-        glossary,
-        instructions,
-        previous,
-        reference,
-      );
-      let translated: TranslatedItem[];
-      try {
-        translated = this.parse(batch, outputText, context!);
-      } catch (error) {
-        const details =
-          error instanceof HttpException ? error.getResponse() : null;
-        const reason =
-          details &&
-          typeof details === 'object' &&
-          'validationReason' in details
-            ? String(details.validationReason)
-            : 'MISSING_TRANSLATION';
-        if (
-          correctionsRemaining === 0 ||
-          !details ||
-          typeof details !== 'object' ||
-          !('code' in details) ||
-          !['TRANSLATION_INVALID_RESPONSE', 'TRANSLATION_INCOMPLETE'].includes(
-            String(details.code),
-          ) ||
-          (context!.provider !== 'gemini' &&
-            !reason.startsWith('ENTITY_') &&
-            !idErrors.has(reason) &&
-            reason !== 'MISSING_TRANSLATION')
-        )
-          throw error;
-        correctionsRemaining--;
-        this.logger.warn(
-          `Requesting response correction: provider=${context!.provider} model=${context!.model} reason=${reason}`,
-        );
-        outputText = await this.request(
+      const request = (correction?: {
+        reason: string;
+        previousResponse?: string;
+      }) =>
+        this.request(
           context!,
           batch,
           glossary,
           instructions,
           previous,
-          {
-            ...reference,
-            responseCorrection: {
-              reason,
-              ...(idErrors.has(reason) || reason === 'MISSING_TRANSLATION'
-                ? {}
-                : { previousResponse: outputText }),
-            },
-          },
+          correction
+            ? { ...reference, responseCorrection: correction }
+            : reference,
         );
-        // A second invalid answer is an explicit failure, never silently stripped
-        // of review entities or stored as a successful partial translation.
-        translated = this.parse(batch, outputText, context!);
+      try {
+        const outputText = await request();
+        let translated: TranslatedItem[];
+        try {
+          translated = this.parse(batch, outputText, context!, identities);
+        } catch (error) {
+          const details = errorDetails(error);
+          if (
+            correctionsRemaining === 0 ||
+            (details?.code !== 'TRANSLATION_INVALID_RESPONSE' &&
+              details?.code !== 'TRANSLATION_INCOMPLETE')
+          )
+            throw error;
+          correctionsRemaining--;
+          const reason = details.validationReason ?? 'MISSING_TRANSLATION';
+          this.logger.warn(
+            `Requesting response correction: provider=${context!.provider} model=${context!.model} reason=${reason}`,
+          );
+          const corrected = await request({
+            reason,
+            ...(reason.startsWith('ENTITY_')
+              ? { previousResponse: outputText }
+              : {}),
+          });
+          translated = this.parse(batch, corrected, context!, identities);
+        }
+        completed.push(...translated);
+        index++;
+      } catch (error) {
+        const details = errorDetails(error);
+        if (
+          !canSplitTruncatedBatch ||
+          batch.length < 2 ||
+          details?.code !== 'TRANSLATION_INCOMPLETE' ||
+          !details.outputLimit
+        )
+          throw error;
+        canSplitTruncatedBatch = false;
+        const midpoint = Math.ceil(batch.length / 2);
+        batches.splice(
+          index,
+          1,
+          batch.slice(0, midpoint),
+          batch.slice(midpoint),
+        );
+        this.logger.warn(
+          `Splitting truncated translation: provider=${context!.provider} model=${context!.model} items=${batch.length}`,
+        );
       }
-      completed.push(...translated);
     }
     return completed.map((item) => ({
       ...item,
@@ -364,6 +382,7 @@ export class LlmClient {
     items: TranslationItem[],
     outputText: string,
     context: TranslationContext,
+    identities: Map<string, EntityIdentity>,
   ): TranslatedItem[] {
     const label = providerLabels[context.provider];
     const descriptions: Record<string, string> = {
@@ -376,6 +395,7 @@ export class LlmClient {
       ENTITY_OCCURRENCE_MISMATCH:
         '명칭 정보의 영문 표현 또는 등장 위치를 번역문에서 확인하지 못해',
       ENTITY_SPAN_OVERLAP: '여러 명칭이 같은 번역 구간에 겹쳐 연결되어',
+      ENTITY_IDENTITY_CONFLICT: '서로 다른 명칭에 같은 식별자가 사용되어',
     };
     const invalid = (
       reason: string,
@@ -408,7 +428,8 @@ export class LlmClient {
       !Array.isArray(result.items)
     )
       throw invalid('INVALID_ITEMS');
-    const expected = new Set(items.map((item) => item.id));
+    const expected = new Map(items.map((item) => [item.id, item.textKo]));
+    const validatedIdentities = new Map(identities);
     const translated = new Map<string, string>();
     const issues = new Map<string, (string | TranslationIssue)[]>();
     const entities = new Map<string, TranslatedEntity[]>();
@@ -460,11 +481,7 @@ export class LlmClient {
             Number(entity.occurrence) < 0
           )
             throw invalid('ENTITY_SHAPE_INVALID', itemIndex, entityIndex);
-          if (
-            !items
-              .find((source) => source.id === item.id)!
-              .textKo.includes(String(entity.source))
-          )
+          if (!expected.get(item.id)!.includes(String(entity.source)))
             throw invalid('ENTITY_SOURCE_MISMATCH', itemIndex, entityIndex);
           const span = nameSpans(
             item.textEn.trim(),
@@ -479,6 +496,28 @@ export class LlmClient {
           )
             throw invalid('ENTITY_SPAN_OVERLAP', itemIndex, entityIndex);
           spans.push(span);
+          const key = String(entity.entityKey);
+          const kind = entity.kind as EntityIdentity['kind'];
+          const officialUnit =
+            kind === 'organization'
+              ? officialOrganization(
+                  String(entity.source),
+                  expected.get(item.id),
+                )?.ko
+              : undefined;
+          const previous = validatedIdentities.get(key);
+          if (
+            previous &&
+            (previous.kind !== kind ||
+              (previous.officialUnit &&
+                officialUnit &&
+                previous.officialUnit !== officialUnit))
+          )
+            throw invalid('ENTITY_IDENTITY_CONFLICT', itemIndex, entityIndex);
+          validatedIdentities.set(key, {
+            kind,
+            officialUnit: officialUnit ?? previous?.officialUnit,
+          });
         }
         entities.set(
           item.id,
@@ -501,6 +540,8 @@ export class LlmClient {
         message: `${label} 응답에 번역되지 않은 항목이 ${missing.length}개 있어 결과를 저장하지 못했습니다.`,
       });
     }
+    for (const [key, identity] of validatedIdentities)
+      identities.set(key, identity);
     return items.map((item) => ({
       id: item.id,
       textEn: translated.get(item.id) ?? '',

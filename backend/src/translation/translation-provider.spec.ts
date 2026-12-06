@@ -2,6 +2,7 @@ import { TranslationProviders, providerError } from './translation-provider.js';
 import type { TranslationContext } from './translation-provider.js';
 import { LlmClient } from './llm.client.js';
 import { Logger } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service.js';
 
 const source = [
   { id: 'title', textKo: '제목' },
@@ -194,7 +195,7 @@ describe('native translation providers', () => {
     );
   });
   it.each(['gemini', 'claude'] as const)(
-    'rejects truncated %s output without parsing or retrying',
+    'rejects truncated %s output for a single item without retrying',
     async (provider) => {
       const fetcher = vi
         .fn()
@@ -208,7 +209,7 @@ describe('native translation providers', () => {
       vi.stubGlobal('fetch', fetcher);
       await expect(
         new LlmClient(new TranslationProviders()).translate(
-          source,
+          source.slice(0, 1),
           [],
           '',
           [],
@@ -218,6 +219,69 @@ describe('native translation providers', () => {
       expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
+  it.each(['gemini', 'claude'] as const)(
+    'splits confirmed %s truncation once',
+    async (provider) => {
+      const wrap = (output: string) =>
+        provider === 'gemini'
+          ? {
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: { parts: [{ text: output }] },
+                },
+              ],
+            }
+          : {
+              stop_reason: 'end_turn',
+              content: [{ type: 'text', text: output }],
+            };
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(
+          reply(
+            provider === 'gemini'
+              ? { candidates: [{ finishReason: 'MAX_TOKENS' }] }
+              : { stop_reason: 'max_tokens', content: [] },
+          ),
+        )
+        .mockResolvedValueOnce(
+          reply(wrap(JSON.stringify({ items: [result.items[0]] }))),
+        )
+        .mockResolvedValueOnce(
+          reply(wrap(JSON.stringify({ items: [result.items[1]] }))),
+        );
+      vi.stubGlobal('fetch', fetcher);
+      await expect(
+        new LlmClient(new TranslationProviders()).translate(
+          source,
+          [],
+          '',
+          [],
+          context(provider),
+        ),
+      ).resolves.toMatchObject([{ id: 'title' }, { id: 'image:photo' }]);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    },
+  );
+  it('keeps valid results and upstream errors when usage recording fails', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('database unavailable'));
+    const prisma = { translationUsage: { create } } as unknown as PrismaService;
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(geminiReply())
+      .mockResolvedValueOnce(reply({}, 401));
+    vi.stubGlobal('fetch', fetcher);
+    const llm = new LlmClient(new TranslationProviders(prisma));
+    const account = { ...context('gemini'), accountId: 'account' };
+    await expect(
+      llm.translate(source, [], '', [], account),
+    ).resolves.toMatchObject([{ id: 'title' }, { id: 'image:photo' }]);
+    await expect(
+      llm.translate(source, [], '', [], account),
+    ).rejects.toMatchObject({ response: { code: 'TRANSLATION_INVALID_KEY' } });
+    expect(create).toHaveBeenCalledTimes(2);
+  });
   it.each([
     null,
     { candidates: [{ finishReason: 'STOP', content: { parts: {} } }] },

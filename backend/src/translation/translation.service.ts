@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { ArticleStatus } from '../generated/prisma/client.js';
 import { ArticlesService } from '../articles/articles.service.js';
 import type { ArticleResponse } from '../articles/article.types.js';
@@ -35,6 +41,8 @@ const TRANSLATABLE: ArticleStatus[] = [
 
 // 사진 설명은 블록 id와 겹치지 않게 앞에 붙여서 보낸다
 const CAPTION_PREFIX = 'image:';
+const TRANSLATION_HEARTBEAT_MS = 30_000;
+const TRANSLATION_EXPIRY_MS = 5 * 60_000;
 
 // 기사에 실제로 나오는 부서만 직제기구표에서 고른다
 function pickOrgUnits(texts: string[]): GlossaryEntry[] {
@@ -42,14 +50,42 @@ function pickOrgUnits(texts: string[]): GlossaryEntry[] {
 }
 
 @Injectable()
-export class TranslationService {
+export class TranslationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TranslationService.name);
+  private recoveryTimer?: ReturnType<typeof setInterval>;
+  private recovery?: Promise<unknown>;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly articles: ArticlesService,
     private readonly llm: LlmClient,
   ) {}
+
+  onModuleInit() {
+    const recover = () => {
+      this.recovery ??= this.prisma.article
+        .updateMany({
+          where: {
+            status: 'TRANSLATING',
+            updatedAt: { lt: new Date(Date.now() - TRANSLATION_EXPIRY_MS) },
+          },
+          data: { status: 'TRANSLATION_FAILED' },
+        })
+        .catch(() =>
+          this.logger.warn('Could not recover interrupted translations.'),
+        )
+        .finally(() => {
+          this.recovery = undefined;
+        });
+    };
+    this.recoveryTimer = setInterval(recover, TRANSLATION_HEARTBEAT_MS);
+    this.recoveryTimer.unref();
+    recover();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.recoveryTimer);
+  }
 
   async translateArticle(
     id: string,
@@ -70,6 +106,23 @@ export class TranslationService {
       });
     }
     this.llm.assertConfigured(context);
+    const items: TranslationItem[] = [];
+    for (const block of article.contentBlocks) {
+      if (block.type !== 'image' && block.textKo.trim()) {
+        items.push({ id: block.id, textKo: block.textKo });
+      }
+    }
+    for (const image of article.images) {
+      if (image.captionKo?.trim()) {
+        items.push({ id: CAPTION_PREFIX + image.id, textKo: image.captionKo });
+      }
+    }
+    if (!items.length) {
+      throw new UnprocessableEntityException({
+        code: 'TRANSLATION_EMPTY_SOURCE',
+        message: '번역할 원문이 없습니다. 기사를 다시 수집해 주세요.',
+      });
+    }
     const sourceVersion = new Date(
       input.expectedUpdatedAt ?? article.updatedAt,
     );
@@ -89,71 +142,102 @@ export class TranslationService {
       });
     }
 
-    // 2. 번역할 조각 모으기: 제목, 부제, 문단, 사진 설명
-    const items: TranslationItem[] = [];
-    for (const block of article.contentBlocks) {
-      if (block.type !== 'image' && block.textKo.trim()) {
-        items.push({ id: block.id, textKo: block.textKo });
-      }
-    }
-    for (const image of article.images) {
-      if (image.captionKo?.trim()) {
-        items.push({ id: CAPTION_PREFIX + image.id, textKo: image.captionKo });
-      }
-    }
+    let lockAt = startedAt;
+    let renewal: Promise<void> | undefined;
+    const lock = () => ({
+      id,
+      status: 'TRANSLATING' as const,
+      updatedAt: lockAt,
+    });
+    const heartbeat = setInterval(() => {
+      if (renewal) return;
+      const next = new Date(Math.max(Date.now(), lockAt.getTime() + 1));
+      renewal = this.prisma.article
+        .updateMany({ where: lock(), data: { updatedAt: next } })
+        .then(({ count }) => {
+          if (count) lockAt = next;
+        })
+        .catch(() => this.logger.warn('Could not renew translation state.'))
+        .finally(() => {
+          renewal = undefined;
+        });
+    }, TRANSLATION_HEARTBEAT_MS);
+    heartbeat.unref();
+    const stopHeartbeat = async () => {
+      clearInterval(heartbeat);
+      await renewal;
+    };
 
-    // 3. 직제기구표에서 이 기사에 나오는 부서명을 골라 같이 보낸다.
-    const glossary = pickOrgUnits(items.map((item) => item.textKo));
-    for (const entity of article.reviewEntities ?? []) {
-      if (!entity.confirmed || !entity.canonicalEn) continue;
-      if (entity.kind !== 'organization' && officialOrganization(entity.source))
-        continue;
-      if (
-        (article.reviewEntities ?? []).filter(
-          (other) =>
-            other.kind === entity.kind && other.source === entity.source,
-        ).length > 1
-      )
-        continue;
-      const canonicalKo =
-        entity.kind === 'organization'
-          ? (officialOrganization(entity.source)?.ko ?? entity.source)
-          : entity.source;
-      const existing = glossary.find((entry) => entry.ko === canonicalKo);
-      if (existing) existing.en = entity.canonicalEn;
-      else glossary.push({ ko: entity.source, en: entity.canonicalEn });
-      if (
-        canonicalKo !== entity.source &&
-        !glossary.some((entry) => entry.ko === entity.source)
-      )
-        glossary.push({ ko: entity.source, en: entity.canonicalEn });
-      if (
-        canonicalKo !== entity.source &&
-        !glossary.some((entry) => entry.ko === canonicalKo)
-      )
-        glossary.push({ ko: canonicalKo, en: entity.canonicalEn });
-      if (entity.kind === 'organization')
-        for (const entry of glossary) {
-          if (officialOrganization(entry.ko)?.ko === canonicalKo)
-            entry.en = entity.canonicalEn;
-        }
-    }
-    this.logger.log(`직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`);
-
-    // All providers share validation, name consistency and persistence.
     try {
+      // 3. 직제기구표에서 이 기사에 나오는 부서명을 골라 같이 보낸다.
+      const glossary = pickOrgUnits(items.map((item) => item.textKo));
+      const previousEntities = article.reviewEntities ?? [];
+      const sourceByKey = new Map(
+        items.map((item) => [
+          item.id.startsWith(CAPTION_PREFIX) ? item.id : `text:${item.id}`,
+          item.textKo,
+        ]),
+      );
+      for (const entity of previousEntities) {
+        if (!entity.confirmed || !entity.canonicalEn) continue;
+        const unit = officialOrganization(entity.source);
+        if (
+          unit &&
+          (entity.kind !== 'organization' ||
+            (entity.officialSource !== unit.ko &&
+              entity.occurrences.length > 0 &&
+              !entity.occurrences.every(
+                ({ key }) =>
+                  officialOrganization(
+                    entity.source,
+                    sourceByKey.get(key) ?? '',
+                  )?.ko === unit.ko,
+              )))
+        )
+          continue;
+        if (
+          previousEntities.filter(
+            (other) =>
+              other.kind === entity.kind && other.source === entity.source,
+          ).length > 1
+        )
+          continue;
+        const canonicalKo = unit?.ko ?? entity.source;
+        const existing = glossary.find((entry) => entry.ko === canonicalKo);
+        if (existing) existing.en = entity.canonicalEn;
+        else glossary.push({ ko: entity.source, en: entity.canonicalEn });
+        if (
+          canonicalKo !== entity.source &&
+          !glossary.some((entry) => entry.ko === entity.source)
+        )
+          glossary.push({ ko: entity.source, en: entity.canonicalEn });
+        if (
+          canonicalKo !== entity.source &&
+          !glossary.some((entry) => entry.ko === canonicalKo)
+        )
+          glossary.push({ ko: canonicalKo, en: entity.canonicalEn });
+        if (entity.kind === 'organization')
+          for (const entry of glossary) {
+            if (officialOrganization(entry.ko)?.ko === canonicalKo)
+              entry.en = entity.canonicalEn;
+          }
+      }
+      this.logger.log(
+        `직제기구표 부서명 ${glossary.length}개를 함께 보냅니다.`,
+      );
+
       const rawResult = await this.llm.translate(
         items,
         glossary,
         input.instructions?.trim() ?? '',
-        article.reviewEntities ?? [],
+        previousEntities,
         context,
       );
       const result = consistentTranslationNames(
         rawResult,
         items,
         glossary,
-        article.reviewEntities ?? [],
+        previousEntities,
       );
       const translated = new Map(result.map((item) => [item.id, item.textEn]));
       const contentBlocks = article.contentBlocks.map((block) =>
@@ -180,7 +264,7 @@ export class TranslationService {
         result,
         glossary,
         article.reviewIssues,
-        article.reviewEntities ?? [],
+        previousEntities,
         officialChecks,
         articleSegments({
           contentBlocks,
@@ -192,9 +276,10 @@ export class TranslationService {
       );
       const reviewIssues = review.issues;
       this.logger.log(`확인 필요 항목 ${reviewIssues.length}개를 저장합니다.`);
+      await stopHeartbeat();
       await this.prisma.$transaction(async (tx) => {
         const saved = await tx.article.updateMany({
-          where: { id, status: 'TRANSLATING', updatedAt: startedAt },
+          where: lock(),
           data: {
             contentBlocks,
             // 확인 필요 항목이 있으면 담당자 확인이 끝날 때까지 '확인 필요' 상태로 둔다
@@ -230,9 +315,10 @@ export class TranslationService {
         }
       });
     } catch (error) {
+      await stopHeartbeat();
       try {
         await this.prisma.article.updateMany({
-          where: { id, status: 'TRANSLATING', updatedAt: startedAt },
+          where: lock(),
           data: { status: 'TRANSLATION_FAILED' },
         });
       } catch {
